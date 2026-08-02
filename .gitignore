@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# Node
+node_modules/
+apps/desktop/dist/
+apps/desktop/.vite/
+*.tsbuildinfo
+
+# Rust / Tauri
+target/
+apps/desktop/src-tauri/target/
+
+# Helios runtime data — never commit
+.helios/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+models/
+voices/
+audit.log
+
+# Secrets
+.env
+.env.*
+!.env.example
+secrets.json
+
+# OS
+Thumbs.db
+.DS_Store
+desktop.ini

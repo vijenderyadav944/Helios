@@ -1,0 +1,155 @@
+.orbit {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--penumbra) 26%, transparent));
+}
+
+.orbit-head {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--s4) var(--s4) var(--s2);
+}
+
+.orbit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--s2) var(--s2);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.orbit-row {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  padding: 7px var(--s3);
+  text-align: left;
+  border-left: 2px solid transparent;
+  transition: background var(--fast), border-color var(--fast);
+}
+
+.orbit-row:hover {
+  background: var(--surface-lift);
+}
+
+.orbit-row.is-selected {
+  background: color-mix(in srgb, var(--photosphere) 12%, transparent);
+  border-left-color: var(--photosphere);
+}
+
+.orbit-glyph {
+  font-size: 0.95rem;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.orbit-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.orbit-name {
+  font-size: var(--step--1);
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orbit-summary {
+  font-size: var(--step--2);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orbit-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.orbit-state {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  opacity: 0.35;
+}
+
+.orbit-alerts {
+  font-size: var(--step--2);
+  color: var(--umbra);
+  background: var(--warn);
+  border-radius: 99px;
+  padding: 0 5px;
+  line-height: 1.4;
+}
+
+/* Live agents step forward: brighter name, lit dot, a rule on the leading edge. */
+.orbit-idle {
+  border-left-color: color-mix(in srgb, var(--photosphere) 40%, transparent);
+}
+.orbit-idle .orbit-name,
+.orbit-working .orbit-name,
+.orbit-degraded .orbit-name {
+  color: var(--text);
+}
+.orbit-idle .orbit-glyph {
+  color: var(--photosphere);
+}
+.orbit-idle .orbit-state {
+  background: var(--photosphere);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--photosphere);
+}
+
+.orbit-working {
+  border-left-color: var(--photosphere);
+  background: color-mix(in srgb, var(--photosphere) 6%, transparent);
+}
+.orbit-working .orbit-glyph {
+  color: var(--photosphere);
+}
+.orbit-working .orbit-state {
+  background: var(--photosphere);
+  opacity: 1;
+  animation: pulse-dot 1s ease-in-out infinite;
+}
+
+.orbit-degraded {
+  border-left-color: var(--chromosphere);
+}
+.orbit-degraded .orbit-glyph,
+.orbit-degraded .orbit-summary {
+  color: var(--chromosphere);
+}
+.orbit-degraded .orbit-state {
+  background: var(--chromosphere);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--chromosphere);
+}
+
+.orbit-planned {
+  opacity: 0.42;
+}
+
+@keyframes pulse-dot {
+  50% {
+    transform: scale(2);
+    opacity: 0.5;
+  }
+}
+
+.orbit-foot {
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--line);
+  font-size: var(--step--2);
+}

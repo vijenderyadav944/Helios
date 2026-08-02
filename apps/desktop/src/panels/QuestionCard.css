@@ -1,0 +1,62 @@
+/* A paused plan is waiting on this, so it should be the loudest thing in the column. */
+.question {
+  padding: var(--s4);
+  border-color: color-mix(in srgb, var(--plasma) 55%, transparent);
+  background: color-mix(in srgb, var(--plasma) 9%, var(--surface));
+  box-shadow: 0 0 22px color-mix(in srgb, var(--plasma) 18%, transparent);
+}
+
+.question header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+.question header .label {
+  color: var(--plasma);
+}
+
+.question-source {
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+
+.question-text {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--text);
+}
+
+.question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.question-form {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.question-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: var(--step--1);
+}
+
+.question-form input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--plasma) 60%, transparent);
+}
+
+.question-form input::placeholder {
+  color: var(--text-faint);
+}

@@ -1,0 +1,122 @@
+/*
+ * HELIOS design tokens.
+ *
+ * The palette is solar spectroscopy, not science fiction. Every JARVIS clone reaches
+ * for cyan; Helios is named for the sun, so the colours come from the sun's own
+ * layers — sunspot umbra through photosphere to corona. There is deliberately no
+ * cyan anywhere in this product.
+ *
+ * The single cold colour, --plasma, is reserved for one thing: Helios thinking.
+ * Never use it for telemetry, status, or decoration. If it appears anywhere the
+ * machine is not reasoning, that is a bug.
+ */
+
+:root {
+  /* ---- solar palette ------------------------------------------------- */
+  --umbra: #0a0705;          /* sunspot core — near-black with a warm cast   */
+  --umbra-deep: #050302;     /* behind everything                            */
+  --penumbra: #1a120b;       /* spot margin — panels                         */
+  --penumbra-lift: #241812;  /* raised surfaces, hover                       */
+  --photosphere: #ffb000;    /* the visible surface, ~5772 K — primary       */
+  --photosphere-dim: #a86f00;
+  --chromosphere: #ff4d1c;   /* H-alpha layer — alerts, high risk            */
+  --chromosphere-dim: #7a2610;
+  --corona: #fff6e0;         /* white-hot outer atmosphere — primary text    */
+  --helium: #ffe9a8;         /* discovered in the sun — secondary text       */
+  --plasma: #7b4bff;         /* ionised plasma — AI cognition, nothing else  */
+
+  /* ---- semantic ------------------------------------------------------ */
+  --bg: var(--umbra);
+  --bg-deep: var(--umbra-deep);
+  --surface: color-mix(in srgb, var(--penumbra) 82%, transparent);
+  --surface-lift: color-mix(in srgb, var(--penumbra-lift) 88%, transparent);
+  --text: var(--corona);
+  --text-dim: color-mix(in srgb, var(--helium) 62%, transparent);
+  --text-faint: color-mix(in srgb, var(--helium) 34%, transparent);
+  --line: color-mix(in srgb, var(--photosphere) 14%, transparent);
+  --line-strong: color-mix(in srgb, var(--photosphere) 30%, transparent);
+  --accent: var(--photosphere);
+  --danger: var(--chromosphere);
+  --think: var(--plasma);
+
+  --ok: var(--photosphere);
+  --warn: #ff8a2b;
+  --critical: var(--chromosphere);
+
+  /* ---- type ---------------------------------------------------------- */
+  /* Chakra Petch's clipped corners read as something etched into an        */
+  /* instrument panel. Plex carries the engineering voice. Not Orbitron —   */
+  /* that font *is* the cliche.                                            */
+  --font-display: 'Chakra Petch', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --step--2: 0.6875rem;  /* 11px — mono labels, units          */
+  --step--1: 0.8125rem;  /* 13px — secondary body              */
+  --step-0: 0.9375rem;   /* 15px — body                        */
+  --step-1: 1.25rem;     /* 20px — panel titles                */
+  --step-2: 1.75rem;     /* 28px — section display             */
+  --step-3: 2.75rem;     /* 44px — the score                   */
+
+  --track-label: 0.16em; /* mono labels are always tracked out  */
+  --track-display: 0.04em;
+
+  /* ---- space & shape ------------------------------------------------- */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+
+  /* Chamfered, not rounded — panels are cut, like the typeface. */
+  --chamfer: 10px;
+  --radius: 3px;
+
+  --rail-h: 52px;
+  --orbit-w: 268px;
+  --signal-w: 340px;
+  --ecliptic-h: 132px;
+
+  --glow-sm: 0 0 12px color-mix(in srgb, var(--photosphere) 22%, transparent);
+  --glow-md: 0 0 28px color-mix(in srgb, var(--photosphere) 26%, transparent);
+  --shadow: 0 18px 48px rgb(0 0 0 / 0.55);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 140ms;
+  --slow: 420ms;
+}
+
+/*
+ * Daylight mode. The same sun, seen from the ground instead of from space —
+ * amber becomes ink on white rather than light on black.
+ */
+:root[data-theme='light'] {
+  --bg: #fdf8ef;
+  --bg-deep: #f6eddc;
+  --surface: #fffdf8;
+  --surface-lift: #fff8e9;
+  --text: #241606;
+  --text-dim: #6b5333;
+  --text-faint: #9c8560;
+  --line: #e6d5b4;
+  --line-strong: #cfae6d;
+  --photosphere: #b26b00;
+  --accent: #b26b00;
+  --chromosphere: #c2340c;
+  --danger: #c2340c;
+  --warn: #a35a00;
+  --critical: #c2340c;
+  --plasma: #5a2fd6;
+  --think: #5a2fd6;
+  --glow-sm: 0 0 10px rgb(178 107 0 / 0.14);
+  --glow-md: 0 0 24px rgb(178 107 0 / 0.16);
+  --shadow: 0 14px 36px rgb(80 52 10 / 0.14);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    color-scheme: light;
+  }
+}

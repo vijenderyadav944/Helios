@@ -1,0 +1,128 @@
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.stage-canvas {
+  position: absolute;
+  inset: 0;
+  /* The star sits slightly above centre so the command bar has room to breathe. */
+  padding-bottom: 92px;
+}
+
+.stage-canvas canvas {
+  display: block;
+}
+
+.stage-readout {
+  position: absolute;
+  top: var(--s5);
+  left: var(--s5);
+  pointer-events: none;
+}
+
+.stage-score {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--step-3);
+  line-height: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.stage-score-ok {
+  color: var(--photosphere);
+  text-shadow: var(--glow-sm);
+}
+.stage-score-warn {
+  color: var(--warn);
+}
+.stage-score-critical {
+  color: var(--chromosphere);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--chromosphere) 40%, transparent);
+}
+.stage-score-unknown {
+  color: var(--text-faint);
+}
+
+.stage-score-unit {
+  font-size: var(--step--2);
+  color: var(--text-faint);
+  letter-spacing: 0.08em;
+}
+
+.stage-note {
+  margin: var(--s2) 0 0;
+  max-width: 22ch;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+
+.stage-vitals {
+  position: absolute;
+  top: var(--s5);
+  right: var(--s5);
+  display: grid;
+  gap: var(--s3) var(--s5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  text-align: right;
+  pointer-events: none;
+}
+
+.stage-vitals div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.stage-vitals dd {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--text-dim);
+}
+
+.stage-vitals .is-low {
+  color: var(--chromosphere);
+}
+
+.stage-focus {
+  position: absolute;
+  left: 50%;
+  top: var(--s5);
+  transform: translateX(-50%);
+  max-width: 60%;
+  text-align: center;
+  font-size: var(--step--2);
+  letter-spacing: 0.08em;
+  color: var(--photosphere);
+  pointer-events: none;
+  text-shadow: 0 0 14px color-mix(in srgb, var(--umbra) 90%, transparent);
+}
+
+.stage-alert-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 104px;
+  transform: translateX(-50%);
+  max-width: min(62ch, 80%);
+  text-align: center;
+  font-size: var(--step--2);
+  color: var(--warn);
+  pointer-events: none;
+}
+
+@media (max-width: 1040px) {
+  .stage {
+    min-height: 420px;
+  }
+  .stage-vitals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

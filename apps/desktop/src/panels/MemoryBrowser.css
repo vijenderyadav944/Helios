@@ -1,0 +1,155 @@
+.memory-modal {
+  width: min(880px, 100%);
+}
+
+.memory-search {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s5);
+  border-bottom: 1px solid var(--line);
+}
+
+.memory-search-icon {
+  color: var(--photosphere);
+  font-size: 1.05rem;
+}
+
+.memory-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: none;
+  background: none;
+  font-size: var(--step-0);
+}
+
+.memory-search input:focus {
+  outline: none;
+}
+
+.memory-search input::placeholder {
+  color: var(--text-faint);
+}
+
+.memory-searching {
+  animation: breathe 1.2s ease-in-out infinite;
+}
+
+/* ---- results ----------------------------------------------------------- */
+
+.memory-hits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.memory-hit {
+  padding: var(--s3);
+  border: 1px solid transparent;
+  border-left: 2px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.memory-hit:hover {
+  border-color: var(--line);
+  border-left-color: var(--photosphere);
+  background: var(--surface);
+}
+
+.memory-hit-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+
+.memory-hit-title {
+  font-size: var(--step--1);
+  color: var(--text);
+}
+
+.memory-hit-type {
+  color: var(--photosphere);
+}
+
+.memory-private {
+  font-size: var(--step--2);
+  color: var(--chromosphere);
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  padding: 0 5px;
+}
+
+.memory-hit-via {
+  margin-left: auto;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+
+.memory-hit-snippet {
+  margin: var(--s2) 0 0;
+  font-size: var(--step--2);
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.memory-hit-path {
+  margin: var(--s2) 0 0;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+  word-break: break-all;
+}
+
+.memory-empty {
+  margin: 0;
+  max-width: 62ch;
+  font-size: var(--step--1);
+  color: var(--text-dim);
+}
+
+/* ---- overview ---------------------------------------------------------- */
+
+.memory-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s5);
+  padding-bottom: var(--s5);
+  border-bottom: 1px solid var(--line);
+}
+
+.memory-type {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.memory-type-count {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  line-height: 1;
+  color: var(--photosphere);
+}
+
+.memory-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--s4);
+  margin: var(--s5) 0 0;
+}
+
+.memory-facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.memory-facts dd {
+  margin: 0;
+  font-size: var(--step--2);
+  color: var(--text-dim);
+  word-break: break-all;
+}

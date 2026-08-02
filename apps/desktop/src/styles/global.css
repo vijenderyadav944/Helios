@@ -1,0 +1,252 @@
+@import './tokens.css';
+
+@import '@fontsource/chakra-petch/400.css';
+@import '@fontsource/chakra-petch/500.css';
+@import '@fontsource/chakra-petch/600.css';
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg-deep);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--photosphere);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 99px;
+}
+
+/* ---- shared primitives ------------------------------------------------ */
+
+/*
+ * Panels are chamfered rather than rounded — the corner is cut, echoing the
+ * clipped terminals of the display face and the bevel of a machined panel.
+ */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  clip-path: polygon(
+    var(--chamfer) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer)),
+    calc(100% - var(--chamfer)) 100%,
+    0 100%,
+    0 var(--chamfer)
+  );
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.display {
+  font-family: var(--font-display);
+  letter-spacing: var(--track-display);
+}
+
+.tier {
+  font-family: var(--font-mono);
+  font-size: var(--step--2);
+  letter-spacing: 0.1em;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+.tier-0 {
+  color: var(--photosphere);
+}
+.tier-1 {
+  color: var(--warn);
+}
+.tier-2 {
+  color: var(--text-dim);
+}
+
+/* ---- app frame -------------------------------------------------------- */
+
+.app {
+  display: grid;
+  height: 100%;
+  grid-template-rows: var(--rail-h) 1fr var(--ecliptic-h);
+  grid-template-columns: var(--orbit-w) 1fr var(--signal-w);
+  grid-template-areas:
+    'rail rail rail'
+    'orbit stage signal'
+    'ecliptic ecliptic ecliptic';
+  background:
+    radial-gradient(120% 90% at 50% 118%, color-mix(in srgb, var(--photosphere) 9%, transparent), transparent 62%),
+    var(--bg);
+}
+
+.rail {
+  grid-area: rail;
+}
+.orbit {
+  grid-area: orbit;
+}
+.stage {
+  grid-area: stage;
+}
+.signal {
+  grid-area: signal;
+}
+.ecliptic {
+  grid-area: ecliptic;
+}
+
+/*
+ * Sunrise. The one orchestrated moment in the interface: the screen begins in
+ * umbra, light rises from the horizon, and the panels resolve outward from it.
+ * Everything after this is still unless the data changes.
+ */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ignite {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.rise {
+  animation: rise 900ms var(--ease) both;
+}
+.rise-1 {
+  animation-delay: 620ms;
+}
+.rise-2 {
+  animation-delay: 760ms;
+}
+.rise-3 {
+  animation-delay: 900ms;
+}
+.rise-4 {
+  animation-delay: 1040ms;
+}
+
+.horizon {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: var(--umbra-deep);
+  animation: curtain 1500ms var(--ease) forwards;
+}
+
+@keyframes curtain {
+  0% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .horizon {
+    display: none;
+  }
+}
+
+/* ---- responsive ------------------------------------------------------- */
+
+@media (max-width: 1280px) {
+  :root {
+    --orbit-w: 220px;
+    --signal-w: 300px;
+  }
+}
+
+@media (max-width: 1040px) {
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: var(--rail-h) minmax(340px, 1fr) auto auto var(--ecliptic-h);
+    grid-template-areas:
+      'rail'
+      'stage'
+      'signal'
+      'orbit'
+      'ecliptic';
+    overflow-y: auto;
+  }
+  body {
+    overflow: auto;
+  }
+}

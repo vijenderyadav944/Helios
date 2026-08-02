@@ -1,0 +1,492 @@
+"""Reading what is actually on screen, via UI Automation.
+
+A screenshot tells a model what the screen *looks* like; UI Automation tells it what
+the screen *is* — the accessibility tree, with every button, link and field named and
+positioned. Clicking a named element is reliable in a way that clicking coordinates
+guessed from an image is not, and it survives the window moving.
+
+Browsers expose their page content through this tree too, so "the first YouTube result"
+is findable without a separate browser driver.
+
+Reading is level 1 and changes nothing. Acting on what is found goes through the input
+skills, which are level 2 and irreversible, so they always confirm.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from helios.skills.registry import SkillError, skill
+
+log = logging.getLogger(__name__)
+
+MAX_ELEMENTS = 60
+MAX_DEPTH = 26
+
+# The control types worth surfacing. The full tree is mostly layout scaffolding, and
+# handing a model 4000 panes and groups buries the handful of things it can act on.
+INTERESTING = {
+    "ButtonControl", "HyperlinkControl", "EditControl", "ListItemControl",
+    "MenuItemControl", "TabItemControl", "CheckBoxControl", "RadioButtonControl",
+    "ComboBoxControl", "TreeItemControl", "TextControl", "ImageControl",
+    "DocumentControl", "SplitButtonControl",
+}
+
+
+def _uia() -> Any:
+    try:
+        import uiautomation
+    except ImportError as exc:
+        raise SkillError(
+            "reading on-screen elements needs the uiautomation package — "
+            "run `pip install uiautomation`"
+        ) from exc
+    return uiautomation
+
+
+def _desktop() -> tuple[int, int, int, int]:
+    from helios.skills.input import _prepare
+
+    return _prepare()
+
+
+def _on_screen(x: float, y: float) -> bool:
+    """Is this point somewhere a click could actually land?
+
+    A long page reports elements below the fold in document space — a YouTube result
+    can come back at y=8196 on a 1080-pixel screen. Those are real elements, but they
+    are not clickable where they currently are.
+    """
+    left, top, width, height = _desktop()
+    return left <= x < left + width and top <= y < top + height
+
+
+def _describe(element: Any) -> dict[str, Any] | None:
+    """One element as a clickable target, or None if it cannot be acted on."""
+    try:
+        rect = element.BoundingRectangle
+        if rect is None or rect.width() <= 0 or rect.height() <= 0:
+            return None  # collapsed
+        name = (element.Name or "").strip()
+        if not name:
+            return None  # unnamed elements cannot be referred to
+        x, y = rect.xcenter(), rect.ycenter()
+        return {
+            "name": name[:160],
+            "type": element.ControlTypeName,
+            "x": x,
+            "y": y,
+            "width": rect.width(),
+            "height": rect.height(),
+            "enabled": bool(element.IsEnabled),
+            # Off-screen elements are still worth reporting — they can be scrolled to —
+            # but a caller must not click them where they say they are.
+            "onScreen": _on_screen(x, y),
+        }
+    except Exception:
+        # A window can close mid-walk; that is normal, not an error worth raising.
+        return None
+
+
+def _collect(
+    root: Any, needle: str, control_type: str | None, limit: int
+) -> list[tuple[dict[str, Any], Any]]:
+    """Walk the tree, keeping each match alongside the element it came from.
+
+    The element itself is kept because clicking may first need to scroll it into view,
+    and that is a call on the element, not something a coordinate can do.
+    """
+    found: list[tuple[dict[str, Any], Any]] = []
+    stack = [(root, 0)]
+
+    while stack and len(found) < limit * 3:
+        node, depth = stack.pop()
+        if depth > MAX_DEPTH:
+            continue
+
+        try:
+            children = node.GetChildren()
+        except Exception:
+            continue
+
+        for child in children:
+            described = _describe(child)
+            if described is not None:
+                matches_type = (
+                    control_type is None
+                    or control_type.lower() in described["type"].lower()
+                )
+                matches_name = not needle or needle in described["name"].lower()
+                if matches_type and matches_name and described["type"] in INTERESTING:
+                    found.append((described, child))
+            stack.append((child, depth + 1))
+
+    # What is visible now comes first: it is what a caller can act on immediately, and
+    # the limit would otherwise be spent on things below the fold.
+    found.sort(key=lambda pair: not pair[0]["onScreen"])
+    return found[:limit]
+
+
+def _walk(root: Any, needle: str, control_type: str | None, limit: int) -> list[dict[str, Any]]:
+    return [described for described, _ in _collect(root, needle, control_type, limit)]
+
+
+def _title(node: Any) -> str:
+    try:
+        return node.Name or ""
+    except Exception:
+        return ""
+
+
+def _roots(auto: Any, window: str | None) -> list[Any]:
+    """Windows to search, in priority order.
+
+    "Click the video" means anywhere on screen, not just in whatever happens to have
+    focus — and when Helios is asked by voice, the focused window is usually something
+    else entirely. So the foreground is tried first, then every other top-level window.
+    """
+    if window:
+        target = auto.WindowControl(searchDepth=2, SubName=window)
+        if not target.Exists(maxSearchSeconds=2):
+            raise SkillError(f"no open window matching '{window}'")
+        return [target]
+
+    roots: list[Any] = []
+    foreground = auto.GetForegroundControl()
+    if foreground is not None:
+        roots.append(foreground)
+
+    try:
+        for child in auto.GetRootControl().GetChildren():
+            if _title(child).strip() and not any(child is r for r in roots):
+                roots.append(child)
+    except Exception:
+        log.debug("could not enumerate top-level windows")
+
+    if not roots:
+        raise SkillError("could not read any window")
+    return roots
+
+
+def _search(
+    auto: Any, window: str | None, needle: str, control_type: str | None, limit: int
+) -> tuple[Any, str, list[tuple[dict[str, Any], Any]]]:
+    """Find matches, widening from the focused window to the whole desktop."""
+    roots = _roots(auto, window)
+
+    # The foreground first: if what was asked for is right there, stop.
+    for root in roots:
+        pairs = _collect(root, needle, control_type, limit)
+        if pairs:
+            return root, _title(root), pairs
+
+    return roots[0], _title(roots[0]), []
+
+
+def _activate(root: Any) -> bool:
+    """Bring a window forward before clicking in it.
+
+    Clicking a background window's coordinates usually just focuses it — the click is
+    consumed by the activation and never reaches the link. Raising it first means the
+    click does what it says.
+    """
+    try:
+        if root.IsTopmost() or root.GetWindowPattern() is None:
+            pass
+    except Exception:
+        pass
+    for method in ("SetActive", "SetTopmost", "SetFocus"):
+        try:
+            getattr(root, method)()
+            time.sleep(0.35)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+@skill(
+    name="find_elements",
+    capability="screen.inspect",
+    description=(
+        "List the things on screen that can be clicked — buttons, links, video results, "
+        "text fields — with their names and coordinates. Use this before clicking, so "
+        "the click targets something real rather than a guessed position. Narrow it "
+        "with `contains` when you know roughly what you are looking for."
+    ),
+    parameters={
+        "contains": {
+            "type": "string",
+            "description": "Only elements whose name contains this (case-insensitive)",
+        },
+        "control_type": {
+            "type": "string",
+            "description": "Filter by kind: Button, Hyperlink, Edit, ListItem, MenuItem",
+        },
+        "window": {
+            "type": "string",
+            "description": "Search inside this window only. Omit for the active window.",
+        },
+    },
+    summarise=lambda a: (
+        f"Read on-screen elements matching '{a['contains']}'"
+        if a.get("contains")
+        else "Read the on-screen elements"
+    ),
+)
+async def find_elements(
+    contains: str | None = None,
+    control_type: str | None = None,
+    window: str | None = None,
+) -> dict[str, Any]:
+    auto = _uia()
+    needle = (contains or "").strip().lower()
+
+    def _run() -> dict[str, Any]:
+        # UI Automation is COM, and this runs on a thread-pool thread where nobody has
+        # called CoInitialize. Without this the whole tree is simply unreadable.
+        with auto.UIAutomationInitializerInThread(debug=False):
+            _, title, pairs = _search(auto, window, needle, control_type, MAX_ELEMENTS)
+            elements = [described for described, _ in pairs]
+            return {
+                "window": title,
+                "count": len(elements),
+                "elements": elements,
+                "truncated": len(elements) >= MAX_ELEMENTS,
+            }
+
+    return await asyncio.to_thread(_run)
+
+
+@skill(
+    name="click_element",
+    capability="input.control",
+    description=(
+        "Find something on screen by its name and click it — a button, a link, a video "
+        "in a list of results. Prefer this over `click`: it targets a named thing, so "
+        "it does not depend on the window being where it was a moment ago."
+    ),
+    parameters={
+        "name": {
+            "type": "string",
+            "description": "Text of the element, or enough of it to identify it",
+        },
+        "control_type": {
+            "type": "string",
+            "description": "Narrow it: Button, Hyperlink, ListItem, MenuItem",
+        },
+        "window": {"type": "string", "description": "Window to search in"},
+        "index": {
+            "type": "integer",
+            "description": "Which match, when several fit. 0 is the first.",
+        },
+    },
+    required=("name",),
+    summarise=lambda a: f"Click '{a.get('name')}' on screen",
+)
+async def click_element(
+    name: str,
+    control_type: str | None = None,
+    window: str | None = None,
+    index: int = 0,
+) -> dict[str, Any]:
+    from helios.skills.input import click as click_at
+
+    if not name.strip():
+        raise SkillError("no element name given")
+
+    auto = _uia()
+    needle = name.strip().lower()
+
+    def _locate() -> dict[str, Any]:
+        with auto.UIAutomationInitializerInThread(debug=False):
+            root, found_in, pairs = _search(auto, window, needle, control_type, MAX_ELEMENTS)
+            usable = [(d, e) for d, e in pairs if d["enabled"]]
+            if not usable:
+                # List what is actually around without the type filter — saying
+                # "nothing named" because no *Hyperlink* matched is misleading when
+                # the window is full of buttons.
+                roots = _roots(auto, window)
+                nearby = _walk(roots[0], "", None, 8)
+                seen = ", ".join(e["name"] for e in nearby[:6]) or "nothing named"
+                where = f"'{window}'" if window else f"any window (looked in {found_in!r} first)"
+                raise SkillError(
+                    f"could not find '{name}' in {where}. Nearby: {seen}"
+                )
+            if index >= len(usable):
+                raise SkillError(
+                    f"only {len(usable)} matches for '{name}', so there is no #{index}"
+                )
+
+            described, element = usable[index]
+
+            # Raise the window before doing anything else — both the scroll and the
+            # click behave differently in a background window, and positions can shift
+            # once it comes forward.
+            raised = _activate(root)
+            if raised:
+                described = _describe(element) or described
+
+            # A long page reports results below the fold in document space, far outside
+            # the screen. Scrolling the element into view is what turns "I found it but
+            # cannot click it" into a click.
+            scrolled = False
+            if not described["onScreen"]:
+                for attempt in (0, 1):
+                    try:
+                        element.GetScrollItemPattern().ScrollIntoView()
+                    except Exception:
+                        try:
+                            element.SetFocus()  # fallback: focus usually scrolls too
+                        except Exception:
+                            break
+                    time.sleep(0.45)
+                    refreshed = _describe(element)
+                    if refreshed and refreshed["onScreen"]:
+                        described, scrolled = refreshed, True
+                        break
+                    if attempt == 1:
+                        break
+
+            if not described["onScreen"]:
+                raise SkillError(
+                    f"'{described['name'][:60]}' is on the page but scrolled out of "
+                    f"view at y={described['y']}, and it would not scroll into view. "
+                    f"Try scrolling first, then clicking."
+                )
+
+            return {**described, "scrolled": scrolled, "window": found_in, "raised": raised}
+
+    target = await asyncio.to_thread(_locate)
+    # Reuse the gated click rather than driving SendInput here: one code path for
+    # input means one place where the audit record is written.
+    await click_at(x=target["x"], y=target["y"])
+    return {
+        "clicked": target["name"],
+        "type": target["type"],
+        "at": [target["x"], target["y"]],
+        "window": target["window"],
+        "scrolledIntoView": target["scrolled"],
+        "broughtToFront": target["raised"],
+    }
+
+
+# Shell and helper windows that are always open and never what anyone means by
+# "what am I looking at".
+NOISE_PROCESSES = {
+    "explorer.exe", "textinputhost.exe", "applicationframehost.exe",
+    "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+    "nvidia overlay.exe", "rog.hooklib.exe", "ashotplugctrl.exe",
+    "systemsettings.exe", "lockapp.exe", "widgets.exe",
+}
+NOISE_TITLES = {
+    "program manager", "windows input experience", "settings", "nvidia geforce overlay",
+    "hook config center window", "ashotplugctrl",
+}
+
+# Things people watch, listen to, read or play — the windows a question about "what am
+# I doing" is nearly always about.
+MEDIA_PROCESSES = {
+    "brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe",
+    "vlc.exe", "mpc-hc64.exe", "mpv.exe", "potplayermini64.exe", "spotify.exe",
+    "netflix.exe", "primevideo.exe", "wmplayer.exe", "movies & tv.exe",
+}
+MEDIA_HINTS = (
+    "youtube", "netflix", "prime video", "disney", "hotstar", "spotify", "twitch",
+    "vlc", "mpv", "hulu", "jiocinema", "sonyliv", "zee5", "- vlc", "plex", "crunchyroll",
+)
+
+
+def _is_noise(window: dict[str, Any]) -> bool:
+    return (
+        (window.get("process") or "").lower() in NOISE_PROCESSES
+        or (window.get("title") or "").strip().lower() in NOISE_TITLES
+    )
+
+
+def _media_score(window: dict[str, Any]) -> int:
+    """How likely this window is the thing the user is actually watching."""
+    title = (window.get("title") or "").lower()
+    process = (window.get("process") or "").lower()
+    score = 0
+    if any(hint in title for hint in MEDIA_HINTS):
+        score += 3
+    if process in MEDIA_PROCESSES:
+        score += 2
+    if window.get("foreground"):
+        score += 1
+    return score
+
+
+@skill(
+    name="describe_screen",
+    capability="screen.inspect",
+    description=(
+        "Find out what the user is actually doing right now — what they are watching, "
+        "reading or playing. Call this for any question like 'what am I watching', "
+        "'what is this', or 'what am I doing'. It looks across every open window, not "
+        "just the focused one, because when the user asks you a question the focused "
+        "window is often Helios itself rather than the thing they mean."
+    ),
+    parameters={
+        "read_text": {
+            "type": "boolean",
+            "description": "Also read the content of the most relevant window (default true)",
+        }
+    },
+    summarise=lambda _: "Look at what is open on screen",
+)
+async def describe_screen(read_text: bool = True) -> dict[str, Any]:
+    from helios.skills.desktop import list_windows
+
+    listing = await list_windows()
+    windows = [w for w in listing.get("windows", []) if not _is_noise(w)]
+
+    ranked = sorted(windows, key=_media_score, reverse=True)
+    likely = ranked[0] if ranked and _media_score(ranked[0]) >= 2 else None
+
+    result: dict[str, Any] = {
+        "foreground": listing.get("foreground"),
+        "windows": [
+            {"title": w["title"], "app": w["process"], "focused": w["foreground"]}
+            for w in windows
+        ],
+        "likelyContent": (
+            {"title": likely["title"], "app": likely["process"]} if likely else None
+        ),
+    }
+
+    if read_text and likely:
+        try:
+            text = await read_screen_text(window=likely["title"][:40])
+            result["content"] = text["lines"][:30]
+        except SkillError as exc:
+            result["content"] = None
+            result["contentError"] = str(exc)
+
+    return result
+
+
+@skill(
+    name="read_screen_text",
+    capability="screen.inspect",
+    description=(
+        "Read the visible text of the active window through the accessibility tree — "
+        "faster and more accurate than a screenshot, and it needs no vision model."
+    ),
+    parameters={"window": {"type": "string", "description": "Window to read. Omit for active."}},
+    summarise=lambda a: f"Read the text of {a.get('window') or 'the active window'}",
+)
+async def read_screen_text(window: str | None = None) -> dict[str, Any]:
+    result = await find_elements(window=window)
+    lines: list[str] = []
+    seen: set[str] = set()
+    for element in result["elements"]:
+        text = element["name"]
+        if text not in seen:
+            seen.add(text)
+            lines.append(text)
+    return {"window": result["window"], "lines": lines[:80]}

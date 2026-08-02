@@ -1,0 +1,164 @@
+.plan {
+  padding: var(--s4);
+}
+
+.plan header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+/* Awaiting approval is the one state that should pull the eye. */
+.plan.is-awaiting {
+  border-color: color-mix(in srgb, var(--photosphere) 52%, transparent);
+  background: color-mix(in srgb, var(--photosphere) 8%, var(--surface));
+  box-shadow: var(--glow-sm);
+}
+
+.plan-failed {
+  border-color: color-mix(in srgb, var(--chromosphere) 45%, transparent);
+}
+
+.plan-goal {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--text);
+}
+
+.plan-rationale {
+  margin: 2px 0 0;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+
+.plan-risk {
+  font-size: var(--step--2);
+  letter-spacing: 0.08em;
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  color: var(--text-dim);
+}
+.plan-risk-2 {
+  color: var(--warn);
+}
+.plan-risk-3,
+.plan-risk-4 {
+  color: var(--chromosphere);
+}
+
+.plan-steps {
+  list-style: none;
+  margin: var(--s4) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.plan-step {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  gap: var(--s2) var(--s3);
+  align-items: start;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.plan-step:first-child {
+  border-top: none;
+}
+
+.plan-mark {
+  font-size: 0.7rem;
+  line-height: 1.6;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.plan-step-body {
+  min-width: 0;
+}
+
+.plan-step-summary {
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--text-dim);
+  /* Paths and commands are the point — never truncate them out of view. */
+  word-break: break-word;
+}
+
+.plan-step-why,
+.plan-step-error {
+  margin: 1px 0 0;
+  font-size: var(--step--2);
+}
+
+.plan-step-why {
+  color: var(--text-faint);
+}
+
+.plan-step-error {
+  color: var(--chromosphere);
+  word-break: break-word;
+}
+
+.plan-step.is-running .plan-mark {
+  color: var(--photosphere);
+  animation: breathe 1s ease-in-out infinite;
+}
+.plan-step.is-running .plan-step-summary {
+  color: var(--text);
+}
+
+.plan-step.is-done .plan-mark {
+  color: var(--photosphere);
+}
+.plan-step.is-done .plan-step-summary {
+  color: var(--text-faint);
+}
+
+.plan-step.is-failed .plan-mark {
+  color: var(--chromosphere);
+}
+.plan-step.is-failed .plan-step-summary {
+  color: var(--text);
+}
+
+.plan-step.is-skipped {
+  opacity: 0.42;
+}
+
+.plan-level {
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+.plan-level-2 {
+  color: var(--warn);
+}
+.plan-level-3,
+.plan-level-4 {
+  color: var(--chromosphere);
+}
+
+.plan-critical {
+  margin: var(--s3) 0 0;
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--chromosphere);
+  font-size: var(--step--2);
+  color: var(--chromosphere);
+}
+
+.plan-actions {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s4);
+}
+
+.plan-status {
+  margin: var(--s3) 0 0;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}

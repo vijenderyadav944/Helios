@@ -1,0 +1,121 @@
+.detail {
+  padding: var(--s4);
+}
+
+.detail header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--s3);
+  align-items: center;
+  margin-bottom: var(--s3);
+}
+
+.detail-glyph {
+  font-size: 1.2rem;
+  color: var(--photosphere);
+  text-shadow: var(--glow-sm);
+}
+
+.detail-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--step-0);
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.detail-state {
+  margin: 0;
+  color: var(--photosphere);
+}
+
+.detail-close {
+  color: var(--text-faint);
+  align-self: start;
+}
+.detail-close:hover {
+  color: var(--text);
+}
+
+.detail-summary {
+  margin: 0 0 var(--s4);
+  font-size: var(--step--2);
+  color: var(--text-dim);
+}
+
+.detail-heading {
+  margin: var(--s4) 0 var(--s2);
+}
+
+.detail-examples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Examples are the point of the panel, so they are the one thing here that is
+   obviously pressable. */
+.detail-example {
+  width: 100%;
+  padding: 6px var(--s3);
+  text-align: left;
+  font-size: var(--step--1);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-left: 2px solid color-mix(in srgb, var(--photosphere) 50%, transparent);
+  border-radius: var(--radius);
+  transition: all var(--fast);
+}
+
+.detail-example:hover {
+  border-left-color: var(--photosphere);
+  background: color-mix(in srgb, var(--photosphere) 10%, transparent);
+}
+
+.detail-skills {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.detail-skills li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--s2);
+}
+
+.detail-skill-name {
+  font-size: var(--step--2);
+  color: var(--text-dim);
+}
+
+.detail-skill-level {
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+.detail-skill-level.level-2 {
+  color: var(--warn);
+}
+.detail-skill-level.level-3,
+.detail-skill-level.level-4 {
+  color: var(--chromosphere);
+}
+
+.detail-skill-desc {
+  grid-column: 1 / -1;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+
+.detail-note {
+  margin: 0;
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}

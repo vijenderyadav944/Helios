@@ -1,0 +1,126 @@
+.rail {
+  display: flex;
+  align-items: center;
+  gap: var(--s5);
+  padding: 0 var(--s5);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-deep) 72%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.rail-mark {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.rail-glyph {
+  font-size: 1.1rem;
+  color: var(--photosphere);
+  text-shadow: var(--glow-sm);
+  transform: translateY(1px);
+}
+
+.rail-word {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--step-1);
+  letter-spacing: 0.22em;
+  color: var(--text);
+}
+
+.rail-version {
+  font-size: var(--step--2);
+  color: var(--text-faint);
+}
+
+.rail-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--step--2);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.rail-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rail-status-ok .rail-dot {
+  color: var(--photosphere);
+  box-shadow: 0 0 8px currentColor;
+}
+.rail-status-warn .rail-dot,
+.rail-status-warn span {
+  color: var(--warn);
+}
+.rail-status-lost .rail-dot,
+.rail-status-lost span {
+  color: var(--chromosphere);
+}
+
+.rail-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.rail-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text-dim);
+  transition: color var(--fast), border-color var(--fast), background var(--fast);
+}
+
+.rail-btn:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--surface-lift);
+}
+
+.rail-btn .label {
+  color: inherit;
+}
+
+.rail-btn-icon {
+  font-size: 1rem;
+  padding: 5px 10px;
+}
+
+.rail-view.is-on {
+  color: var(--photosphere);
+  border-color: color-mix(in srgb, var(--photosphere) 52%, transparent);
+  background: color-mix(in srgb, var(--photosphere) 10%, transparent);
+}
+
+.rail-count {
+  font-size: var(--step--2);
+  color: var(--photosphere);
+}
+
+.rail-count-empty {
+  color: var(--text-faint);
+}
+
+.rail-listening {
+  font-size: var(--step--2);
+  letter-spacing: 0.12em;
+  color: var(--chromosphere);
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.4;
+  }
+}
