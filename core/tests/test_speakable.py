@@ -12,6 +12,34 @@ import pytest
 from helios.voice import speakable
 
 
+def test_short_hashes_are_not_read_out():
+    """A git-length sha survived: `_HEX_ID` demanded 12 characters, a short sha is 8."""
+    spoken = speakable("Built from commit 4b825dc and verified sha 9f3a2b1c.")
+
+    assert "4b825dc" not in spoken
+    assert "9f3a2b1c" not in spoken
+    assert "Built from" in spoken
+
+
+def test_hex_lookalike_words_survive():
+    """The digit requirement is what keeps ordinary words out of the hex rule."""
+    spoken = speakable("The facade was decoded and the deadbeef removed.")
+
+    assert "facade" in spoken
+    assert "deadbeef" in spoken
+
+
+def test_removing_an_id_does_not_leave_orphan_brackets():
+    """`(pid 4821, sha 9f3a2b1c)` used to leave `, )` behind, which TTS reads as a pause."""
+    spoken = speakable("Opened report.pdf (pid 4821, sha 9f3a2b1c).")
+
+    assert "4821" not in spoken
+    assert "9f3a2b1c" not in spoken
+    assert ")" not in spoken and "(" not in spoken
+    assert ", ." not in spoken
+    assert "report.pdf" in spoken
+
+
 def test_paths_collapse_to_the_filename():
     written = r"Saved to C:\Users\vijen\Documents\Helios Vault\Helios\Projects\HELIOS.md"
     spoken = speakable(written)

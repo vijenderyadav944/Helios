@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from helios.permissions import ActionRequest, engine
+from helios.permissions import ActionRequest, permission_engine as engine
 from helios.permissions.levels import CAPABILITIES, Capability
 
 log = logging.getLogger(__name__)

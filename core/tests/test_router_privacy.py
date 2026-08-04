@@ -97,6 +97,41 @@ def test_task_requires_a_capability_the_provider_advertises(settings):
         router.resolve("embedding")
 
 
+def test_a_pin_cannot_route_a_task_the_provider_cannot_do(settings):
+    """A pin is a preference, not an override of what a provider is capable of.
+
+    Found in the wild: `embedding` was pinned to a chat-only provider, so every embed
+    call failed and semantic memory search silently turned itself off. The pin path
+    checked tier and usability but never the capability the task needs.
+    """
+    settings.providers = {
+        "perplexity": ProviderConfig(enabled=True, default_model="sonar-pro"),
+        "openai": ProviderConfig(enabled=True, default_model="gpt-4.1"),
+    }
+    settings.routing.embedding = "perplexity:sonar-pro"
+    router = ModelRouter(settings)
+
+    route = router.resolve("embedding")
+    assert route.provider == "openai", "fell back to a provider that can actually embed"
+    assert route.reason != "pinned in settings"
+
+    # The pin is still honoured for work that provider *can* do.
+    settings.routing.conversation = "perplexity:sonar-pro"
+    assert ModelRouter(settings).resolve("conversation").provider == "perplexity"
+
+
+def test_an_impossible_pin_still_fails_closed(settings):
+    """If nothing else can do the job, error — do not fall back to the broken pin."""
+    settings.providers = {
+        "perplexity": ProviderConfig(enabled=True, default_model="sonar-pro")
+    }
+    settings.routing.embedding = "perplexity:sonar-pro"
+    router = ModelRouter(settings)
+
+    with pytest.raises(RouterError):
+        router.resolve("embedding")
+
+
 def test_catalog_entries_are_internally_consistent():
     for spec in catalog.CATALOG.values():
         assert spec.tier in (0, 1, 2), f"{spec.id} has an unknown privacy tier"

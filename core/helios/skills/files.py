@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
@@ -43,9 +44,33 @@ def _protected_roots() -> list[Path]:
     return [r.resolve() for r in roots if r.exists()]
 
 
+# Stand-ins a model writes when it does not know the real value. Left alone these
+# surface as "C:\Users\YourUsername\Documents does not exist", which reads like the
+# folder is missing rather than like the path was never real.
+_PLACEHOLDERS = re.compile(
+    r"(?:^|[\\/])"
+    r"(?:"
+    r"path[_\-\\/]?to(?:[\\/][\w.-]+)*"    # /path/to/file.txt, path_to_thing
+    r"|your[_-]?username|username|user[_-]?name|yourname|someuser|example"
+    r"|<[^>\\/]+>|\{[^}\\/]+\}"            # <your-user>, {user}
+    r")"
+    r"(?:[\\/]|$)",
+    re.I,
+)
+
+
 def _resolve(raw: str) -> Path:
     if not raw or not raw.strip():
         raise SkillError("no path given")
+
+    if _PLACEHOLDERS.search(raw):
+        home = Path.home()
+        raise SkillError(
+            f"'{raw}' is a placeholder, not a real path. This machine's home folder is "
+            f"{home} — so Documents is {home / 'Documents'} and Downloads is "
+            f"{home / 'Downloads'}. Use the real path, or list the parent folder first."
+        )
+
     try:
         return Path(os.path.expandvars(raw)).expanduser().resolve()
     except (OSError, ValueError) as exc:

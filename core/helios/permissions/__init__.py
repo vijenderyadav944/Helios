@@ -7,8 +7,8 @@ from helios.permissions.engine import (
     Decision,
     PermissionDenied,
     PermissionEngine,
-    engine,
 )
+from helios.permissions.engine import engine as permission_engine
 from helios.permissions.levels import CAPABILITIES, Capability, Level
 
 # The singleton is exported as `audit_log`, not `audit`: re-exporting it as `audit`
@@ -25,5 +25,5 @@ __all__ = [
     "PermissionDenied",
     "PermissionEngine",
     "audit_log",
-    "engine",
+    "permission_engine",
 ]

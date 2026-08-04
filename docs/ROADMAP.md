@@ -82,6 +82,23 @@ machine only. Doing it properly needs four things that do not exist yet:
 Until then, running the daemon on a second machine gives you a second independent
 Helios, not a linked one.
 
+### Phone unlocking — not planned, at any phase
+
+Helios will not store a device passcode or type one on your behalf. This is the same
+line the Browser and Communication agents hold, and it is architectural rather than a
+setting: a credential Helios can replay is a credential anyone who reaches Helios can
+replay, and the audit log would then contain the moments it was used but not the
+authority to have used it.
+
+What a paired phone can do without ever holding a secret:
+
+- unlock itself, with your face or fingerprint, in response to a prompt Helios sends
+- act on what is already unlocked — notifications, clipboard, media, files, an app link
+- run anything the companion app is granted, under Android's own permission model
+
+That is the same trade every phone-adjacent assistant makes, and it is the reason they
+are worth trusting with anything at all.
+
 **Phase 7 — Ecosystem.** Browser extension, plugin marketplace, docs site, iOS.
 
 **Also outstanding:** the Tauri shell. The HUD currently runs as a Vite web app; the

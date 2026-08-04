@@ -173,7 +173,23 @@ async def list_processes(limit: int = 15, name_contains: str | None = None) -> d
 @skill(
     name="read_telemetry",
     capability="system.telemetry.read",
-    description="Read current CPU, memory, disk, GPU, battery and network state.",
+    # Spell out every field this returns. Left vaguer, the model reaches for a level-3
+    # shell command to fetch things this level-0 skill already has — uptime especially —
+    # which turns a question that needed no permission into one that blocks on approval.
+    description=(
+        "Read this machine's current state. Returns, with no permission prompt: "
+        "cpu (percent, per-core, cores, threads, frequency); "
+        "memory (percent, used, total, available, swap); "
+        "disks (per drive: mount, percent used, free bytes, total bytes); "
+        "network (send/receive rates and totals); "
+        "battery (percent, plugged in, seconds left); "
+        "gpus (name, load, memory, temperature); "
+        "thermal (CPU temperature, null if the machine does not expose it); "
+        "processes (count); "
+        "uptime (SECONDS SINCE LAST BOOT); "
+        "score (0-100 overall health) and any active alerts. "
+        "Prefer this over any shell command for system information."
+    ),
     parameters={},
     summarise=lambda _: "Read system telemetry",
 )

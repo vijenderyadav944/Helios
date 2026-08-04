@@ -91,6 +91,57 @@ def _describe(element: Any) -> dict[str, Any] | None:
         return None
 
 
+# Window and browser furniture. It sits near the root of every tree, it is always on
+# screen, and it is never what someone means by "the first result". Ranked equally with
+# page content it wins on both counts and fills the whole limit — which is exactly what
+# happened when a YouTube results page came back as sixty tabs and Close buttons.
+_CHROME_TYPES = {"TabItemControl", "TitleBarControl"}
+_CHROME_NAMES = {
+    "close", "minimise", "minimize", "maximise", "maximize", "restore", "new tab",
+    "tab search", "back", "forward", "reload", "refresh", "home", "stop",
+    "bookmark this tab", "extensions", "downloads", "profile", "system menu",
+    "application", "more", "search tabs", "show sidebar", "app menu",
+}
+_CHROME_PREFIXES = ("close ", "open gemini", "customise and control", "customize and control")
+
+# The page's own furniture — how it is operated, rather than what it contains. Without
+# these, "play the first one" on a YouTube page resolves to "Account menu".
+_FURNITURE_NAMES = {
+    "account menu", "more actions", "description", "comments", "share", "download",
+    "save to playlist", "subscribe", "settings", "next", "previous", "verified", "new",
+    "members only", "autoplay is off", "autoplay is on", "theater mode", "mute",
+    "unmute", "more", "...more", "…", "skip", "like", "dislike", "notifications",
+    "search", "sign in", "guide", "create", "filters", "shorts", "home", "explore",
+    "youtube home", "search with your voice", "search with your camera", "skip navigation",
+}
+_FURNITURE_PREFIXES = (
+    "play (", "pause (", "seek ", "subtitles/closed captions", "full screen",
+    "theater mode", "miniplayer", "next (", "previous (", "avatar image",
+    "youtube video player", "subscribe to ",
+)
+
+# Links and list items are what a page is *about*; buttons and labels are how it is
+# worked. On a results page the titles are links and the controls are buttons, so this
+# is what makes "the first one" mean the first result.
+_PRIMARY_TYPES = {
+    "HyperlinkControl", "ListItemControl", "TreeItemControl", "MenuItemControl",
+}
+
+
+def _is_chrome(described: dict[str, Any]) -> bool:
+    """Window or page furniture — present regardless of what the page is showing."""
+    if described["type"] in _CHROME_TYPES:
+        return True
+    name = described["name"].strip().lower()
+    if name in _CHROME_NAMES or name.startswith(_CHROME_PREFIXES):
+        return True
+    return name in _FURNITURE_NAMES or name.startswith(_FURNITURE_PREFIXES)
+
+
+def _is_primary(described: dict[str, Any]) -> bool:
+    return described["type"] in _PRIMARY_TYPES and not _is_chrome(described)
+
+
 def _collect(
     root: Any, needle: str, control_type: str | None, limit: int
 ) -> list[tuple[dict[str, Any], Any]]:
@@ -101,8 +152,12 @@ def _collect(
     """
     found: list[tuple[dict[str, Any], Any]] = []
     stack = [(root, 0)]
+    # Gather well beyond the limit before ranking. Page content lives deep inside the
+    # document node while chrome sits near the root, so a budget that stops early never
+    # reaches the thing the user actually asked about.
+    budget = max(limit * 12, 400)
 
-    while stack and len(found) < limit * 3:
+    while stack and len(found) < budget:
         node, depth = stack.pop()
         if depth > MAX_DEPTH:
             continue
@@ -124,10 +179,65 @@ def _collect(
                     found.append((described, child))
             stack.append((child, depth + 1))
 
-    # What is visible now comes first: it is what a caller can act on immediately, and
-    # the limit would otherwise be spent on things below the fold.
-    found.sort(key=lambda pair: not pair[0]["onScreen"])
-    return found[:limit]
+    return _rank(found, needle, limit)
+
+
+def _rank(
+    found: list[tuple[dict[str, Any], Any]], needle: str, limit: int
+) -> list[tuple[dict[str, Any], Any]]:
+    """Choose which matches to keep, then put them in an order that means something.
+
+    Two separate jobs. Choosing keeps what is visible and what is page content ahead of
+    window furniture. Ordering is reading order — top to bottom, then left to right —
+    so that "the first result" and "the third one" refer to what the user would count.
+    """
+    # The same result usually appears several times over — as a link, as its own text
+    # node, and again with a duration or view count appended. To a person that is one
+    # thing, and it should cost one slot. Keep the richest version of each.
+    best: dict[tuple[str, int], tuple[dict[str, Any], Any]] = {}
+    for described, element in found:
+        name = described["name"].strip()
+        if not name:
+            continue
+        # Band the row so a label and its link, a pixel or two apart, collapse together.
+        key = (name[:40].lower(), described["y"] // 24)
+        previous = best.get(key)
+        if previous is None or _richer(described, previous[0]):
+            best[key] = (described, element)
+    unique = list(best.values())
+
+    def keep_priority(pair: tuple[dict[str, Any], Any]) -> tuple:
+        described = pair[0]
+        name = described["name"].strip().lower()
+        rank = (not described["onScreen"], _is_chrome(described), not _is_primary(described))
+        if needle:
+            # A closer match to what was asked for beats mere visibility.
+            return (not (name == needle), not name.startswith(needle), *rank, len(name))
+        return rank
+
+    kept = sorted(unique, key=keep_priority)[:limit]
+
+    if needle:
+        # The caller named something; best match first is the useful order.
+        return kept
+    # Nothing named — this is "what is on screen". Real results first, each group in
+    # reading order, so "the first one" and "the fourth one" count what a person counts.
+    return sorted(
+        kept,
+        key=lambda pair: (
+            _is_chrome(pair[0]),
+            not _is_primary(pair[0]),
+            pair[0]["y"],
+            pair[0]["x"],
+        ),
+    )
+
+
+def _richer(candidate: dict[str, Any], incumbent: dict[str, Any]) -> bool:
+    """Between two views of the same thing, keep the one that is more use to click."""
+    if _is_primary(candidate) != _is_primary(incumbent):
+        return _is_primary(candidate)
+    return len(candidate["name"]) > len(incumbent["name"])
 
 
 def _walk(root: Any, needle: str, control_type: str | None, limit: int) -> list[dict[str, Any]]:

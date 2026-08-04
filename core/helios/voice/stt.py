@@ -14,8 +14,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import sys
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -52,9 +55,28 @@ STT_ENGINES: dict[str, STTEngine] = {
             name="Whisper (local)",
             tier=0,
             secret_id=None,
-            models=("tiny.en", "base.en", "small.en", "medium.en", "large-v3", "large-v3-turbo"),
-            default_model="base.en",
-            note="Runs on device via CTranslate2. Uses the GPU when one is available.",
+            # The `.en` models are English-only and trained on largely American speech.
+            # They mangle accented English and any non-English proper noun — "play the
+            # fourth one" came back as "play the fourth winner's on", and Haryanvi song
+            # titles were unrecognisable. The multilingual models are listed first and
+            # one of them is the default; the `.en` variants stay available because they
+            # are faster if you only ever speak plain English.
+            models=(
+                "base", "small", "medium", "large-v3-turbo", "large-v3", "distil-large-v3",
+                "tiny", "tiny.en", "base.en", "small.en", "medium.en",
+            ),
+            # `base` and `base.en` are the same size, but measured on this machine the
+            # multilingual one is both faster (1.05s vs 1.49s per clip on CPU) and more
+            # accurate on names — base.en heard "fortuner song" as "4. fortunate song".
+            # Step up to small or medium for heavier accents; they are markedly slower
+            # on CPU (small ~3.3s) and want a GPU to feel immediate.
+            default_model="base",
+            note=(
+                "Runs on device via CTranslate2. Uses the GPU when one is available. "
+                "The multilingual models handle accents and non-English names far "
+                "better than the .en variants; small and medium are more accurate "
+                "again, but noticeably slower without a GPU."
+            ),
         ),
         STTEngine(
             id="whisper_cpp",
@@ -128,9 +150,49 @@ _cuda_blocked = False  # set once a GPU load has failed, so we stop retrying it
 _load_lock = threading.Lock()
 
 
+_cuda_dlls_added = False
+
+
+def _enable_bundled_cuda() -> list[str]:
+    """Put the pip-installed CUDA libraries where Windows will actually look.
+
+    The `nvidia-cublas-cu12` and `nvidia-cudnn-cu12` wheels drop their DLLs in
+    `site-packages/nvidia/*/bin`, which is on no search path at all. PyTorch registers
+    those directories itself; CTranslate2, which is what faster-whisper runs on, does
+    not — so installing the wheels changes nothing and the loader goes on reporting
+    "cublas64_12.dll is not found", advising you to install what you just installed.
+
+    Returns the directories added, so callers can tell "no CUDA installed" apart from
+    "CUDA installed but broken".
+    """
+    global _cuda_dlls_added
+    if _cuda_dlls_added or os.name != "nt":
+        return []
+
+    root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    added: list[str] = []
+    for directory in sorted(root.glob("*/bin")):
+        if any(directory.glob("*.dll")):
+            try:
+                os.add_dll_directory(str(directory))
+            except (OSError, AttributeError):
+                continue
+            # CTranslate2 resolves some dependencies through PATH rather than the
+            # per-directory table, so it needs both.
+            os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ.get('PATH', '')}"
+            added.append(str(directory))
+
+    _cuda_dlls_added = True
+    if added:
+        log.info("registered %d bundled CUDA directories", len(added))
+    return added
+
+
 def _load_faster_whisper(model: str, device: str) -> Any:
     """Loaded once and cached — model load is seconds, transcription is milliseconds."""
     global _whisper_model, _whisper_key, _cuda_blocked
+
+    _enable_bundled_cuda()
 
     try:
         from faster_whisper import WhisperModel
@@ -174,7 +236,7 @@ def _load_locked(WhisperModel: Any, model: str, device: str) -> Any:
         log.warning(
             "GPU transcription unavailable (%s) — using CPU instead. %s",
             _short(exc),
-            CUDA_HINT,
+            cuda_hint(),
         )
         device, compute = "cpu", "int8"
         try:
@@ -208,10 +270,40 @@ def _prove_device(instance: Any) -> None:
         break
 
 
-CUDA_HINT = (
-    "For GPU transcription install the CUDA 12 runtime wheels: "
-    "pip install nvidia-cublas-cu12 nvidia-cudnn-cu12"
+# Whisper conditions its decoding on this text. It is not an instruction and not a
+# filter — it just makes the words a user actually says at Helios more probable than
+# their phonetic neighbours. Ordinals matter most: "the fourth one" is the single most
+# common way to pick something off a results page, and it is what decoded worst.
+COMMAND_VOCABULARY = (
+    "Helios. Open Brave, Chrome, Edge, Firefox, Spotify, YouTube, VS Code, Explorer. "
+    "Play the first one, the second one, the third one, the fourth one, the fifth one. "
+    "Play the first song, the next song, the top result, that video, this one. "
+    "Search for, scroll down, scroll up, click on, go back, pause, resume, stop, "
+    "volume up, volume down, mute, skip, next, previous. "
+    "Play Haryanvi songs, Punjabi songs, Hindi songs, Bollywood music, lofi beats."
 )
+
+def cuda_hint() -> str:
+    """Advice that reflects what is actually on disk.
+
+    Telling someone to install a package they already have is worse than saying
+    nothing — it sends them round the same loop and hides the real fault, which on
+    Windows is nearly always that the DLLs are present but unreachable.
+    """
+    installed = _enable_bundled_cuda() or [
+        str(p) for p in (Path(sys.prefix) / "Lib/site-packages/nvidia").glob("*/bin")
+    ]
+    if installed:
+        return (
+            "The CUDA 12 runtime wheels are installed but could not be loaded. This is "
+            "usually a version mismatch with the graphics driver, or a partial "
+            "download — reinstall with: pip install --force-reinstall "
+            "nvidia-cublas-cu12 nvidia-cudnn-cu12"
+        )
+    return (
+        "For GPU transcription install the CUDA 12 runtime wheels: "
+        "pip install nvidia-cublas-cu12 nvidia-cudnn-cu12"
+    )
 
 
 def _pick_device() -> tuple[str, str]:
@@ -273,6 +365,14 @@ async def transcribe(
     if spec is None:
         raise STTUnavailable(f"unknown speech-to-text engine '{engine}'")
     model = model or spec.default_model
+
+    if engine == "faster_whisper":
+        # Fetch the weights *before* starting the clock. A model not yet on disk is a
+        # several-hundred-megabyte download, and counting that against the inference
+        # timeout produces a "did not respond within 300s" failure on first use — which
+        # is indistinguishable from the transcription hanging, the bug this timeout was
+        # added to catch in the first place.
+        await asyncio.to_thread(_load_faster_whisper, model, device)
 
     try:
         return await asyncio.wait_for(
@@ -339,6 +439,14 @@ async def _transcribe_local(
             beam_size=5,
             vad_filter=True,  # drops silence; large accuracy win on push-to-talk clips
             vad_parameters={"min_silence_duration_ms": 300},
+            # Commands are short, so there is little context to disambiguate from.
+            # Priming with the vocabulary that actually gets spoken at Helios turns
+            # "play the fourth one" back into itself instead of "the fourth winner's on".
+            initial_prompt=COMMAND_VOCABULARY,
+            # A two-second clip that decodes to nothing useful should come back empty
+            # rather than as a confident hallucination of whatever the prompt suggested.
+            condition_on_previous_text=False,
+            no_speech_threshold=0.6,
         )
         # Draining here, inside the worker thread, is deliberate: the generator is lazy,
         # so this is where the real work — and any backend failure — actually happens.

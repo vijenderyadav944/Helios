@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +21,7 @@ from helios.bus import Event, bus
 from helios.config import Settings
 from helios.memory.index import Hit, MemoryIndex
 from helios.memory.vault import Note, NoteType, Vault
-from helios.permissions import ActionRequest, engine
+from helios.permissions import ActionRequest, permission_engine as engine
 from helios.providers import ProviderError, RouterError, model_router as router
 
 log = logging.getLogger(__name__)
@@ -188,6 +189,58 @@ class MemoryAgent(Agent):
             await asyncio.to_thread(self.index.sync)
             await bus.publish("memory.forgotten", {"id": note_id}, source="memory")
         return removed
+
+    async def note_working_state(self, goal: str, outcome: str) -> None:
+        """Record what was just attempted, and how it went.
+
+        Kept in the vault rather than in memory so it survives a restart and so the
+        user can read it. This is what the next turn reads back to know that "it" is
+        the browser opened two minutes ago.
+        """
+        if not self.settings.memory.remember_conversations:
+            return
+
+        entry = (
+            f"**{time.strftime('%H:%M')}** — {goal.strip()}\n\n"
+            f"{outcome.strip()[:600]}"
+        )
+        try:
+            await asyncio.to_thread(
+                self.vault.upsert,
+                title=f"{time.strftime('%Y-%m-%d')} session",
+                body=entry,
+                note_type="conversation",
+                tags=["session", "working-context"],
+                append=True,
+            )
+        except Exception:
+            log.exception("could not record working state")
+
+    async def working_context(self, entries: int = 6) -> str:
+        """The last few things done today, in order, for the planner to build on."""
+
+        def _read() -> str:
+            note = self.vault.find(f"{time.strftime('%Y-%m-%d')} session", "conversation")
+            if note is None or not note.body.strip():
+                return ""
+            # Newest last: the model weights the end of the prompt most heavily, and
+            # the most recent action is the one "it" and "that" usually refer to.
+            blocks = [b.strip() for b in note.body.split("\n\n**") if b.strip()]
+            recent = blocks[-entries:]
+            return "\n\n".join(b if b.startswith("**") else f"**{b}" for b in recent)
+
+        try:
+            recent = await asyncio.to_thread(_read)
+        except Exception:
+            log.exception("could not read working context")
+            return ""
+
+        if not recent:
+            return ""
+        return (
+            "\n\nEarlier in this session, most recent last. Use this to resolve "
+            "'it', 'that' and 'there':\n" + recent
+        )
 
     async def context_for(self, text: str, limit: int = 4) -> str:
         """Relevant memory, formatted for a system prompt.

@@ -175,7 +175,16 @@ class ModelRouter:
         if pin:
             provider_id, _, model = pin.partition(":")
             conn = self.connection(provider_id)
-            if conn and conn.usable and conn.spec.tier <= ceiling:
+            if (
+                conn
+                and conn.usable
+                and conn.spec.tier <= ceiling
+                # A pin is a preference, not a licence to route a task at a provider
+                # that cannot perform it. Pinning a chat-only provider as the embedder
+                # otherwise yields a route that fails on every call, which surfaces as
+                # "semantic search is off" with nothing explaining why.
+                and required <= conn.spec.capabilities
+            ):
                 return Route(
                     provider=provider_id,
                     model=model or conn.default_model or "",
@@ -187,6 +196,14 @@ class ModelRouter:
                 log.info(
                     "route %s: pinned provider %s exceeds tier ceiling %s; falling back",
                     task, provider_id, ceiling,
+                )
+            elif conn and conn.usable and not required <= conn.spec.capabilities:
+                log.warning(
+                    "route %s: pinned provider %s cannot do %s (it offers %s); falling back",
+                    task,
+                    provider_id,
+                    ", ".join(sorted(required)),
+                    ", ".join(sorted(conn.spec.capabilities)) or "nothing",
                 )
 
         candidates = [

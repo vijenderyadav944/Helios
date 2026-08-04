@@ -146,9 +146,17 @@ class Settings(BaseModel):
             s.save()
             return s
         try:
-            return cls.model_validate_json(path.read_text(encoding="utf-8"))
+            # utf-8-sig, not utf-8: Notepad and PowerShell's `Out-File -Encoding utf8`
+            # both prepend a BOM, and a BOM here used to send us to the defaults below —
+            # which reads to the user as "all my providers disconnected themselves".
+            return cls.model_validate_json(path.read_text(encoding="utf-8-sig"))
         except Exception:
-            log.exception("settings.json is unreadable; falling back to defaults")
+            log.exception(
+                "settings.json at %s is unreadable — starting from defaults. "
+                "The file has not been overwritten; fix or delete it to keep your "
+                "connections.",
+                path,
+            )
             return cls()
 
     def save(self) -> None:

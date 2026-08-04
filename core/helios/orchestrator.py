@@ -36,7 +36,7 @@ from helios.config import Settings
 from helios.interaction import interaction
 from helios.memory import MemoryAgent
 from helios.skills import skill_registry  # noqa: F401  (importing registers the skills)
-from helios.permissions import ActionRequest, audit_log, engine
+from helios.permissions import ActionRequest, audit_log, permission_engine as engine
 from helios.providers import Message, ProviderError, RouterError, model_router as router
 from helios.voice import voice_pipeline
 
@@ -161,7 +161,10 @@ class Orchestrator:
         memory = self.agents.get("memory")
         recalled = ""
         if isinstance(memory, MemoryAgent):
-            recalled = await memory.context_for(text)
+            # Two kinds of memory, and both matter here. Relevant notes answer "what do
+            # you know about X"; the working context answers "what did we just do",
+            # which is what pronouns in the next sentence point at.
+            recalled = await memory.working_context() + await memory.context_for(text)
 
         # Machine state and memory are facts both paths need. The conversational
         # persona is not: appending it to the planner prompt tells the model to be a
@@ -172,7 +175,7 @@ class Orchestrator:
 
         planned = await self._try_plan(text, context, correlation_id)
         if planned is not None:
-            return await self._finish(planned, correlation_id, speak)
+            return await self._finish(text, planned, correlation_id, speak)
 
         async def _run() -> str:
             parts: list[str] = []
@@ -220,7 +223,7 @@ class Orchestrator:
             )
             return reply
 
-        return await self._finish(reply, correlation_id, speak)
+        return await self._finish(text, reply, correlation_id, speak)
 
     async def _try_plan(
         self, text: str, context: str, correlation_id: str
@@ -236,7 +239,10 @@ class Orchestrator:
             return None
 
         try:
-            plan, reply = await planner.propose(
+            # The planner works the goal to completion, looking at what each step
+            # returned before deciding the next — rather than running one batch and
+            # waiting to be told again.
+            reply = await planner.pursue(
                 text,
                 # Everything before this turn. Without it the planner cannot resolve
                 # "open YouTube in it" against the browser it opened a minute ago.
@@ -250,18 +256,20 @@ class Orchestrator:
         except (RouterError, ProviderError) as exc:
             return str(exc)
 
-        if plan is None:
-            return reply  # a question; None falls through to conversation
+        return reply or None  # nothing to do; fall through to a conversation turn
 
-        if plan.needs_approval and not await planner.request_approval(
-            plan, correlation_id=correlation_id
-        ):
-            return planner.summarise(plan)
+    async def _finish(
+        self, goal: str, reply: str, correlation_id: str, speak: bool
+    ) -> str:
+        # The single exit point for every turn, which is why the working state is
+        # recorded here: the planner path returns early, so anything written further
+        # up was silently skipped for exactly the turns that mattered most.
+        reply = _presentable(reply)
 
-        await planner.execute(plan, correlation_id=correlation_id)
-        return await planner.report(plan, correlation_id=correlation_id)
+        memory = self.agents.get("memory")
+        if isinstance(memory, MemoryAgent) and reply.strip():
+            await memory.note_working_state(goal, reply)
 
-    async def _finish(self, reply: str, correlation_id: str, speak: bool) -> str:
         self.history.append(Message("assistant", reply))
         await bus.publish(
             "conversation.turn",
@@ -321,23 +329,115 @@ class Orchestrator:
         }
 
 
+# Openers of the blocks Helios assembles into its own prompt. A weak model sometimes
+# copies its instructions back out; observed once as a reply that answered the question
+# and then printed the vault excerpts, the step transcript and 4 KB of raw element JSON.
+# None of it is ever meant for the user, so the reply is cut at the first one seen.
+_SCAFFOLDING = (
+    "Steps already carried out in this task",
+    "Relevant memory (from the user's vault)",
+    "Actions you have already carried out",
+    "If the goal is now met, reply in plain text",
+    "Current machine state (live, from the Health Agent)",
+    "Folders on this machine",
+    "Earlier in this session, most recent last",
+    "Available skills:",
+)
+
+# Said when a turn produces nothing at all. Silence reads as a crash, and the user is
+# left unsure whether to repeat themselves — which is what happened to "fortuner song"
+# and "play the first song", both of which got no reply whatsoever.
+NOTHING_TO_SAY = (
+    "Sorry — I did not manage to work that one out. Could you say it again, "
+    "or tell me which part to start with?"
+)
+
+
+def _presentable(reply: str) -> str:
+    """What actually reaches the user: no prompt scaffolding, never empty."""
+    text = reply or ""
+    cut = min(
+        (text.index(marker) for marker in _SCAFFOLDING if marker in text),
+        default=len(text),
+    )
+    if cut < len(text):
+        log.warning("stripped prompt scaffolding from a reply at offset %d", cut)
+    text = text[:cut].strip()
+    return text or NOTHING_TO_SAY
+
+
+def _places() -> str:
+    """The real folders on this machine, by name.
+
+    Without these the model has no way to know where "my Documents" is, and it fills
+    the gap with a placeholder — `C:\\Users\\YourUsername\\Documents` — which then
+    fails to exist and takes the whole task down with it. Telling it the truth costs
+    a few lines of prompt and removes the entire failure mode.
+    """
+    from pathlib import Path
+
+    home = Path.home()
+    known = {
+        "Home": home,
+        "Desktop": home / "Desktop",
+        "Documents": home / "Documents",
+        "Downloads": home / "Downloads",
+        "Pictures": home / "Pictures",
+        "Videos": home / "Videos",
+        "Music": home / "Music",
+    }
+    lines = ["\n\nFolders on this machine — use these exact paths, never a placeholder:"]
+    for name, path in known.items():
+        if path.exists():
+            lines.append(f"- {name}: {path}")
+
+    try:
+        from helios.config import Settings
+        from helios.memory.vault import Vault
+
+        vault = Vault.resolve(Settings.load().memory.vault_path)
+        lines.append(f"- Obsidian memory vault: {vault.helios}")
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
 def _context_block(agents: dict[str, Agent]) -> str:
+    import time
+
     health = agents.get("health")
     reading = getattr(health, "last_reading", None)
     if not reading:
-        return ""
+        return _places()
+
     cpu = reading["cpu"]["percent"]
-    mem = reading["memory"]["percent"]
+    mem = reading["memory"]
     alerts = reading.get("alerts", [])
+    uptime = reading.get("uptime") or 0
     lines = [
-        "\n\nCurrent machine state (live, from the Health Agent):",
-        f"- CPU {cpu:.0f}%, memory {mem:.0f}%, health score {reading.get('score')}/100",
+        "\n\nCurrent machine state (live, from the Health Agent). Answer questions "
+        "about any of this directly — it is already measured, so there is nothing to "
+        "look up and no permission to ask for:",
+        f"- Today is {time.strftime('%A %d %B %Y')}, local time {time.strftime('%H:%M')}",
+        f"- CPU {cpu:.0f}%, health score {reading.get('score')}/100",
+        f"- Memory {mem['percent']:.0f}% used "
+        f"({mem['used'] / 1e9:.1f} GB of {mem['total'] / 1e9:.1f} GB, "
+        f"{mem['available'] / 1e9:.1f} GB free)",
+        f"- Uptime {uptime // 3600} hours {(uptime % 3600) // 60} minutes",
     ]
-    for disk in reading.get("disks", [])[:3]:
-        lines.append(f"- Disk {disk['mount']} {disk['percent']:.0f}% used")
+    # Free space in bytes, not just a percentage — "how much space is left" is a far
+    # more common question than "what percentage is used".
+    for disk in reading.get("disks", [])[:4]:
+        lines.append(
+            f"- Disk {disk['mount']} {disk['percent']:.0f}% used, "
+            f"{disk['free'] / 1e9:.0f} GB free of {disk['total'] / 1e9:.0f} GB"
+        )
+    for gpu in reading.get("gpus", [])[:2]:
+        lines.append(f"- GPU {gpu['name']}, {gpu['load']:.0f}% load, {gpu['temp']:.0f}°C")
     if alerts:
         lines.append("- Open alerts: " + "; ".join(a["title"] for a in alerts))
-    return "\n".join(lines)
+
+    return "\n".join(lines) + _places()
 
 
 def _version() -> str:

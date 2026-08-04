@@ -20,11 +20,11 @@ from typing import Any
 
 from helios.bus import bus
 from helios.config import Settings
-from helios.permissions import ActionRequest, engine
+from helios.permissions import ActionRequest, permission_engine as engine
 from helios.voice import stt, tts
 from helios.voice.capture import CaptureUnavailable, capture_utterance
 from helios.voice.consent import interpret
-from helios.voice.speakable import speakable
+from helios.voice.speech import speakable
 
 # Level 4 — disk format, credentials, boot config, remote execution. A misheard word
 # must never carry one of these.
@@ -261,7 +261,7 @@ class VoicePipeline:
 
     async def confirm_permission(self, prompt: dict[str, Any]) -> None:
         """Handle a permission prompt by voice, when the turn began by voice."""
-        from helios.permissions import engine
+        from helios.permissions import permission_engine as engine
 
         level = int(prompt.get("level", 0))
         summary = str(prompt.get("summary") or "this action")

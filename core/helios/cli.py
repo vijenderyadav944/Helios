@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import typer
 from rich.console import Console
@@ -16,11 +17,13 @@ app = typer.Typer(help="HELIOS — open-source AI Operating System", no_args_is_
 providers_app = typer.Typer(help="Connect and inspect AI providers", no_args_is_help=True)
 voice_app = typer.Typer(help="Voice engines and settings", no_args_is_help=True)
 audit_app = typer.Typer(help="Inspect the action audit log", no_args_is_help=True)
+devices_app = typer.Typer(help="Paired devices", no_args_is_help=True)
 memory_app = typer.Typer(help="The Obsidian vault Helios remembers into", no_args_is_help=True)
 app.add_typer(providers_app, name="providers")
 app.add_typer(voice_app, name="voice")
 app.add_typer(audit_app, name="audit")
 app.add_typer(memory_app, name="memory")
+app.add_typer(devices_app, name="devices")
 
 console = Console()
 
@@ -568,6 +571,83 @@ def memory_open() -> None:
     if hasattr(os, "startfile"):
         os.startfile(vault.helios)  # type: ignore[attr-defined]
     console.print(str(vault.helios))
+
+
+# ---- devices --------------------------------------------------------------
+
+
+@devices_app.command("list")
+def devices_list() -> None:
+    """Show every paired device and what it may do."""
+    from helios.mesh import device_registry as registry
+
+    devices = registry.snapshot()
+    if not devices:
+        console.print("[dim]nothing paired yet[/] — run [bold]helios devices pair[/]")
+        return
+
+    table = Table(header_style="bold")
+    table.add_column("name")
+    table.add_column("kind")
+    table.add_column("state")
+    table.add_column("last seen")
+    table.add_column("granted", style="dim")
+    for d in devices:
+        state = "[red]revoked[/]" if d["revoked"] else (
+            "[green]online[/]" if d["online"] else "[dim]offline[/]"
+        )
+        seen = (
+            time.strftime("%H:%M", time.localtime(d["lastSeen"])) if d["lastSeen"] else "never"
+        )
+        table.add_row(d["name"], d["kind"], state, seen, ", ".join(d["grants"]))
+    console.print(table)
+
+
+@devices_app.command("pair")
+def devices_pair() -> None:
+    """Open a pairing window and print the code to type on the other device."""
+    import asyncio as _asyncio
+
+    from helios.mesh import pairing_session as pairing
+
+    session = _asyncio.run(pairing.begin())
+    console.print(f"\n  pairing code:  [bold]{session.code}[/]\n")
+    console.print(f"valid for {session.seconds_left}s. On the other device:")
+    console.print(
+        "  [bold]python companion.py pair --host <this-machine-ip> "
+        f"--code {session.code} --name \"My Phone\"[/]\n"
+    )
+    console.print(
+        "[yellow]note[/] the daemon binds to loopback by default, which another device "
+        "cannot reach. Start it with [bold]helios serve --host 0.0.0.0[/] to allow this, "
+        "and only on a network you trust."
+    )
+    console.print(
+        "[dim]This command opens the window in its own process — the running daemon has "
+        "its own. Use the HUD, or the API, to pair against the live one.[/]"
+    )
+
+
+@devices_app.command("revoke")
+def devices_revoke(
+    device_id: str = typer.Argument(None, help="Device id, or --all"),
+    all_devices: bool = typer.Option(False, "--all", help="Emergency disconnect"),
+) -> None:
+    """Cut a device off. Revoked rather than deleted, so the audit trail still names it."""
+    from helios.mesh import device_registry as registry
+
+    if all_devices:
+        count = registry.revoke_all()
+        console.print(f"[red]revoked {count} devices[/]")
+        return
+    if not device_id:
+        console.print("[red]give a device id, or --all[/]")
+        raise typer.Exit(1)
+    if registry.revoke(device_id):
+        console.print(f"revoked {device_id}")
+    else:
+        console.print(f"[red]no device {device_id}[/]")
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":

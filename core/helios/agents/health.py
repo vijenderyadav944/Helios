@@ -24,7 +24,7 @@ import psutil
 
 from helios.agents.base import Agent, AgentSpec, AgentState, BY_ID
 from helios.bus import bus
-from helios.permissions import ActionRequest, engine
+from helios.permissions import ActionRequest, permission_engine as engine
 
 log = logging.getLogger(__name__)
 

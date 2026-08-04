@@ -36,6 +36,12 @@ log = logging.getLogger(__name__)
 
 MAX_STEPS = 12
 
+# How many times the loop may look at what happened and decide again. Enough for
+# search -> read -> pick -> act, bounded so a model that keeps changing its mind cannot
+# spend the afternoon on it.
+MAX_ROUNDS = 6
+MAX_TOTAL_STEPS = 24
+
 PLANNER_PROMPT = """You are the planner inside HELIOS, an AI operating system running on \
 the user's own machine.
 
@@ -63,6 +69,9 @@ machine, use intent "conversation", put the answer in "reply", and leave "steps"
 - Do not guess file paths. If you need a path you were not given, make the first step a \
 search or a directory listing.
 - Prefer the fewest steps. Prefer lower permission levels when either would work.
+- Read each skill's description before using a shell command. Most system information \
+already has a dedicated level-0 skill; using the shell for it makes the user approve \
+something they should not have been asked about.
 - Never plan destructive steps the user did not ask for.
 - Arguments must be concrete values, not placeholders.
 
@@ -98,8 +107,27 @@ back with nothing recognisable, say you cannot tell rather than inventing an ans
 So "search YouTube and play the first result" is: open the search, `find_elements` to \
 read the results, then `click_element` on the one you want. When several results could \
 be right, `ask_user` before clicking rather than guessing.
+
+`find_elements` with no name returns what is on screen in reading order — top to \
+bottom — with page content before window furniture. So "the first song", "the third \
+one", "the top result" all resolve positionally: call `find_elements`, count down the \
+content entries, and click that one by its real name. Never search for the words the \
+user said as if they were the name of a link: "play the first song" is a position, not \
+a title, and "play some Haryanvi songs" is a search phrase, not a video. If the user \
+names a song you can see in the list, click that entry by its actual on-screen title.
+
+When a request is an ordinary follow-up like "play it", "that one" or "the next one", \
+it refers to what is on screen right now — look, then act. Do not answer that you are \
+unsure which item is meant without calling `find_elements` first.
 - Use the fewest tools that do the job, and prefer lower-risk ones where either works.
 - Never call destructive tools the user did not ask for.
+
+Read each tool's description before reaching for a shell command. A tool that runs \
+without asking permission is always better than one that interrupts the user to \
+confirm, and most system information already has such a tool — `read_telemetry` alone \
+covers CPU, memory, disk space, network, battery, GPU, temperature and uptime. Running \
+a shell command to fetch something a dedicated tool already returns turns a question \
+that needed no permission into one that stops and waits for approval.
 
 Be brief. Report what you did, not what you are about to try.
 """
@@ -111,6 +139,12 @@ Answer their question from the results you were given, in one or two short sente
 or a short list where a list is genuinely clearer. State the numbers you were given, \
 never invented ones. If a step failed, say so plainly and say what still worked. Do not \
 narrate the steps you took unless the user asked what you did.
+
+The results below are the only things you actually observed. Anything not in them, you \
+did not see. In particular, never state what a file contains unless a step returned its \
+contents — a listing gives you names and sizes, not text, and a plausible guess at the \
+inside of a file is still a fabrication. If the question needs something no step \
+returned, say which part you could not check rather than filling the gap.
 
 Leave out full file paths, process ids, and internal identifiers unless the user asked \
 for them specifically — say "brave.EXE", not the folder it lives in. The reply is often \
@@ -443,7 +477,9 @@ class PlannerAgent(Agent):
 
     # ---- execution --------------------------------------------------------
 
-    async def execute(self, plan: Plan, *, correlation_id: str | None = None) -> Plan:
+    async def execute(
+        self, plan: Plan, *, correlation_id: str | None = None, final: bool = True
+    ) -> Plan:
         if plan.needs_approval and not plan.approved:
             plan.status = "declined"
             return plan
@@ -499,10 +535,159 @@ class PlannerAgent(Agent):
             plan.status = "completed"
 
         await self.set_state(AgentState.IDLE)
+        if final:
+            # Suppressed mid-loop: the agent loop calls this once per round, and
+            # announcing the task finished after every round would have the HUD clear
+            # the plan card while the task is still going.
+            await bus.publish(
+                "plan.finished",
+                plan.to_json(),
+                source="planner",
+                correlation_id=correlation_id,
+            )
+        return plan
+
+    async def pursue(
+        self,
+        goal: str,
+        *,
+        history: list[Message] | None = None,
+        context: str = "",
+        correlation_id: str | None = None,
+    ) -> str:
+        """Work at a goal until it is done, not until the first batch of steps runs.
+
+        The old behaviour was single-shot: one model call produced one set of tool
+        calls, they ran, and that was the turn. Anything needing "look, then decide"
+        — search, read the results, pick one — stopped after the looking and waited to
+        be told again.
+
+        This is the loop instead. Each round sees everything already done and its
+        results, so the model can branch on what it found. When it stops calling tools,
+        whatever it says is the answer.
+        """
+        plan: Plan | None = None
+        progress: list[str] = []
+        # Every (skill, arguments) pair already carried out, so the loop can refuse to
+        # run the same call twice however many times the model proposes it.
+        done_calls: set[str] = set()
+        repeated: list[str] = []
+        # Levels 0 and 1 never need asking, so anything at or below that is covered
+        # from the start.
+        approved_risk = 1
+
+        for round_number in range(MAX_ROUNDS):
+            # Everything done so far, so the next decision is made in full knowledge of
+            # it. This is also what stops context being lost between steps.
+            so_far = ""
+            if progress:
+                so_far = (
+                    "\n\nSteps already carried out in this task, with what they "
+                    "returned. Continue from here — do not repeat them:\n"
+                    + "\n".join(progress)
+                    + "\n\nIf the goal is now met, reply in plain text with the answer "
+                    "and call no further tools."
+                )
+
+            try:
+                proposed, reply = await self.propose(
+                    goal,
+                    history=history,
+                    context=context + so_far,
+                    correlation_id=correlation_id,
+                )
+            except PlanRejected as exc:
+                log.info("round %d rejected: %s", round_number + 1, exc)
+                break
+
+            if proposed is None:
+                # No tools called: the model considers the job done and this is its
+                # answer. On the first round that just means it was a question.
+                if reply:
+                    return reply
+                break
+
+            if plan is None:
+                plan = proposed
+            else:
+                # Fold the new steps into the running plan so the HUD shows one task
+                # rather than a flicker of separate ones.
+                offset = len(plan.steps)
+                for index, step in enumerate(proposed.steps):
+                    step.id = f"s{offset + index + 1}"
+                plan.steps.extend(proposed.steps)
+                # `propose` registers whatever it produced; once its steps live on the
+                # running plan, leaving it registered would show one task as several.
+                self.plans.pop(proposed.id, None)
+                self.plans[plan.id] = plan
+
+            if len(plan.steps) > MAX_TOTAL_STEPS:
+                log.info("stopping: %d steps is more than this should take", len(plan.steps))
+                break
+
+            # A model that cannot work out its next move will happily propose the call
+            # it just made, round after round, until the loop runs out. Asking it not
+            # to in the prompt is not a guarantee — observed six identical directory
+            # listings in one task — so identical calls are refused here instead.
+            fresh = []
+            for step in proposed.steps:
+                signature = _signature(step)
+                if signature in done_calls:
+                    log.info("round %d: dropping repeat of %s", round_number + 1, step.summary)
+                    step.status = StepStatus.SKIPPED
+                    step.error = "already done earlier in this task"
+                    repeated.append(step.summary)
+                else:
+                    done_calls.add(signature)
+                    fresh.append(step)
+
+            if not fresh:
+                # Every proposal was something already carried out. More rounds would
+                # produce more of the same, so stop and report on what was achieved.
+                log.info("stopping: round %d proposed only repeats", round_number + 1)
+                progress.append(
+                    "- (no new action taken — the same steps were proposed again)"
+                )
+                break
+
+            proposed.steps = fresh
+
+            # Approve once for the task, not once per round. Being asked again every
+            # time the loop looks at its own results would make a four-round task four
+            # prompts — which is how people learn to click Allow without reading.
+            # A round that raises the risk above what was approved does ask again.
+            if proposed.risk > approved_risk:
+                if not await self.request_approval(proposed, correlation_id=correlation_id):
+                    plan.status = "declined"
+                    return self.summarise(plan)
+                approved_risk = proposed.risk
+
+            plan.approved = True
+            proposed.approved = True
+            await self.execute(proposed, correlation_id=correlation_id, final=False)
+
+            for step in proposed.steps:
+                outcome = (
+                    _clip(step.result)
+                    if step.status is StepStatus.DONE
+                    else f"FAILED — {step.error}"
+                )
+                progress.append(f"- {step.summary}\n  -> {outcome}")
+
+            if any(s.status is StepStatus.FAILED for s in proposed.steps):
+                # Later rounds would be planned on top of something that did not
+                # happen. Stop and report honestly instead.
+                plan.status = "failed"
+                break
+
+        if plan is None:
+            return ""
+        if plan.status == "running":
+            plan.status = "completed"
         await bus.publish(
             "plan.finished", plan.to_json(), source="planner", correlation_id=correlation_id
         )
-        return plan
+        return await self.report(plan, correlation_id=correlation_id)
 
     async def report(self, plan: Plan, *, correlation_id: str | None = None) -> str:
         """Answer the user's actual question using what the steps returned.
@@ -589,6 +774,19 @@ def _recent(history: list[Message]) -> list[Message]:
     """
     usable = [m for m in history if m.role in ("user", "assistant") and m.content.strip()]
     return usable[-HISTORY_TURNS:]
+
+
+def _signature(step: Step) -> str:
+    """Identity of a call: the skill plus its arguments.
+
+    Argument order varies between rounds even when the call is the same, so the keys
+    are sorted before comparing.
+    """
+    try:
+        args = json.dumps(step.args, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        args = str(sorted(step.args.items()))
+    return f"{step.skill}({args})"
 
 
 def _clip(result: Any) -> str:

@@ -1,0 +1,297 @@
+# HELIOS — project context
+
+A handover document, not a changelog. It records the things that are **not** recoverable
+by reading the code: why decisions were made, what was tried and rejected, which
+constraints are deliberate, and where the traps are.
+
+Last updated: 2026-08-04. Written for whoever picks this up next, including me.
+
+---
+
+## 1. What this is
+
+An open-source, local-first AI Operating System. Not a chatbot and not an LLM wrapper:
+a modular agent runtime that understands intent, plans work, executes across the
+machine, monitors health and security, and reports back — always under the user's
+control, always with an audit trail.
+
+Owner: Vijender. Repo: `C:\Users\vijen\Desktop\Helios`. Licence Apache 2.0.
+
+| | |
+|---|---|
+| Core | Python 3.12, FastAPI + asyncio, loopback only (`127.0.0.1:8787`) |
+| HUD | Vite + React + TypeScript + react-three-fiber (`localhost:5173`) |
+| Runtime data | `%LOCALAPPDATA%\Helios` — settings.json, token, audit.jsonl, memory.db |
+| Memory vault | `~\Documents\Helios Vault\Helios\` (markdown, Obsidian-compatible) |
+| Tests | 292 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
+
+Start it:
+
+```bash
+cd core && .venv\Scripts\helios serve      # daemon (auto-starts the overlay)
+cd apps/desktop && npm run dev             # HUD
+```
+
+---
+
+## 2. Non-negotiable design decisions
+
+These were argued through and should not be quietly reversed.
+
+**No cyan, anywhere.** Helios is the Greek sun god. Every JARVIS clone is cyan, so
+refusing it is the point. The palette is real solar spectroscopy — umbra, photosphere,
+chromosphere, corona. `--plasma` violet is reserved *exclusively* for Helios thinking;
+if it appears on telemetry or decoration, that is a bug.
+
+**The Corona is functional, not decorative.** Granulation churn = CPU, sunspots = open
+alerts (one per, in its agent's sector), corona brightness = health score, prominences =
+agent activity. The shader uses line-integral-convolution along a flow field to get
+H-alpha fibril structure — isotropic FBM gives clouds, smeared-along-a-field gives hair.
+Limb *brightening*, not darkening; the dark disc with a blazing edge is what makes it
+read as the reference photography.
+
+**Never fabricate telemetry.** Report `None` for readings that are unavailable (CPU
+temperature on Windows without admin, for instance). A dashboard that invents plausible
+numbers is worse than one that admits a gap.
+
+**Every agent action routes through the permission engine.** Levels 0–4, hash-chained
+append-only audit log, undo journal. Levels 3 and 4 always confirm; the API rejects
+downgrading them. Irreversible capabilities always confirm regardless of level.
+
+**Privacy tier is enforced in exactly one place** (the router). Tier 0 = on-device,
+2 = cloud. Anything marked private is structurally incapable of reaching tier 2. That
+guarantee is only worth something if it lives in one function, so it does.
+
+**"Connected" means "verified working".** A provider whose health check fails is not
+left enabled — otherwise the router presents an unreachable endpoint as the live route
+and the user finds out mid-request.
+
+**Plans are approved once, not per step, and once per task, not per round.** The preview
+lists every step with the exact summary its individual confirmation would have shown.
+Level 4 is exempt and always re-asks. A four-round task producing four prompts is how
+people learn to click Allow without reading.
+
+**Automations are capped at level 2.** A rule that fires while the user is away cannot
+ask first, so it is not permitted to do anything that would require asking. Refused at
+creation, not at firing time.
+
+---
+
+## 3. Lines held — do not cross these
+
+The user has asked for some of these directly. The answer was no, with the reason given
+and the nearest workable alternative offered. Re-litigating them without the user
+explicitly overriding would be wrong.
+
+**Helios never stores or types a password, passcode or device unlock.** Requested
+explicitly for phone unlocking (2026-08-04) and declined. A credential Helios can replay
+is one anyone reaching Helios can replay, and the audit log would record the moments it
+was used without recording the authority to use it. Credential work is delegated to the
+OS credential store or the user's password manager, approved in *their* interface.
+
+**The Security Agent is not an EDR and must not be described as one.** Behavioural
+ransomware and credential-theft detection is a specialist multi-year domain with a
+brutal false-positive problem. What ships is posture and exposure monitoring — read
+only, no quarantine, no deletion — and it says so in its own description.
+
+**Vision is opt-in and on-demand.** Screen capture is the largest privacy surface in the
+product. Never continuous, never leaves the machine unless a cloud provider is enabled.
+Reading window *titles* (`screen.inspect`, level 1) is deliberately separate from
+photographing the screen (`screen.capture`, level 2).
+
+**Protected roots.** Writing to or deleting inside Windows, Program Files or the Helios
+data folder is refused outright whatever the level allows. A confirmation is not
+informed consent if the user cannot tell that "tidy my downloads" resolved to System32.
+
+**Delete is recoverable.** `delete_file` moves to a Helios trash folder and registers an
+undo. Nothing removes bytes permanently.
+
+---
+
+## 4. Traps that have bitten more than once
+
+**Package `__init__` shadowing — bit five times, now tested.** Never re-export a
+singleton under the same name as a submodule. `helios.providers.router` resolving to the
+`ModelRouter` *instance* instead of the module produces baffling `AttributeError`s far
+from the definition. Established names: `model_router`, `audit_log`, `skill_registry`,
+`voice_pipeline`, `device_registry`, `pairing_session`, `permission_engine`. The
+`speakable` module was renamed to `helios/voice/speech.py` for the same reason.
+
+Writing the convention down did not stop it recurring — it reappeared in `helios.mesh`
+within an hour of being documented. `tests/test_no_module_shadowing.py` now walks every
+package and fails on any collision; it found two more the moment it was written.
+
+**PowerShell corrupts UTF-8 source files.** `Get-Content -Raw` + `Set-Content -Encoding
+utf8` in PS 5.1 double-encodes (em-dashes become `â€"`), because it reads as cp1252.
+Use the Edit tool for source changes, never a PowerShell regex rewrite.
+
+**COM needs initialising per thread.** UI Automation calls inside `asyncio.to_thread`
+must be wrapped in `uiautomation.UIAutomationInitializerInThread`, or the whole tree
+reads as empty with a misleading "CoInitialize has not been called".
+
+**Tkinter is not DPI-aware.** The overlay must call `SetProcessDpiAwareness`, or on a
+125%-scaled display it believes 1920×1080 is 1536×864 and places the orb well inside the
+desktop instead of in the corner.
+
+**CUDA initialises lazily.** `WhisperModel(device="cuda")` *succeeds* on a machine with
+no cuBLAS and only fails at the first matrix multiply, mid-transcription — after which
+the context is wedged and every later call hangs. Hence `_prove_device`: run one real
+inference on 200 ms of silence at load time, while failing is still cheap.
+
+**The audit log has multiple writers.** The daemon and any CLI command that performs an
+action both append. An in-process `threading.Lock` guards nothing across processes —
+two writers trusting their own cached tip fork the chain into parallel histories, which
+`verify` then reports as tampering. Fixed with an OS-level file lock and re-reading the
+tip from disk under it. `helios audit repair` archives a forked log and starts fresh; a
+hash chain cannot be mended after the fact, which is the point.
+
+**"On screen" does not mean "in the focused window".** When the user asks Helios
+something, the focused window *is* Helios. Both `describe_screen` and the element search
+widen across all top-level windows for this reason. Cost two separate bug reports before
+it was generalised.
+
+**Elements below the fold report document coordinates.** A YouTube result comes back at
+y=8196 on a 1080-pixel screen. `click` correctly refuses off-desktop coordinates, so
+this presented as "I can't click things". `click_element` keeps the UIA element (not
+just a coordinate) so it can `ScrollIntoView()` first.
+
+**A pin is not a capability.** `resolve()` checked a pinned provider's tier and
+usability but never whether it could do the task, so `embedding` pinned to a chat-only
+provider returned a route that failed on every call — surfacing only as "semantic search
+is off". The fallback path had always checked; the pin path had not.
+
+**PowerShell writes a BOM.** `Out-File -Encoding utf8` and Notepad both prepend one.
+`Settings.load` read strict `utf-8`, so a BOM sent it to the *defaults* — which presents
+as every provider having disconnected itself. Reads are `utf-8-sig` now.
+
+**The model invents paths it was never given.** Asked to look in Documents it wrote
+`C:\Users\YourUsername\Documents`, which failed as "does not exist" and took the task
+with it. Two defences: `_places()` states the real folders in the prompt, and `_resolve`
+recognises a placeholder and answers with the actual home directory.
+
+**A stuck model repeats itself rather than stopping.** Observed six identical directory
+listings in one task, after which the user got the step summary instead of an answer.
+"Do not repeat them" in the prompt is guidance, not a guarantee — `pursue` now keys every
+executed call by skill plus arguments and refuses a duplicate, ending the loop when a
+round proposes nothing new.
+
+**A listing is not a read.** The model reported a file's first line having only listed
+the directory; the line was plausible and wrong. `REPORT_PROMPT` now states that the
+results are the only things observed and that a guess at a file's insides is a
+fabrication. It correctly says "I did not read its contents" once told.
+
+**The `.en` Whisper models are the wrong family for this user.** `base.en` is
+English-only and largely American speech; "play the fourth one" came back as "play the
+fourth winner's on" and song titles were unrecognisable. Measured on this machine,
+multilingual `base` is both *faster* (1.05s vs 1.49s per clip on CPU) and more accurate
+— `base.en` heard "fortuner song" as "4. fortunate song". `small` is right again but
+3.3s on CPU. Default is now `base`, and `COMMAND_VOCABULARY` primes decoding toward
+ordinals, app names and the words people actually say at Helios.
+
+**The model download used to run inside the transcription timeout.** Switching model
+meant the first utterance failed with "did not respond within 300s" — identical to the
+hang that timeout exists to catch. Weights are fetched before the clock starts.
+
+**UIA returns window furniture first, and lots of it.** A YouTube results page came back
+as sixty tabs and Close buttons with not one video title: chrome sits near the root of
+the tree and is always `onScreen`, so it both filled the traversal budget and won the
+only sort key there was. Helios then said it could not find the song while looking
+straight at it. `_rank` now separates chrome, page furniture and real content, collapses
+the three-or-four duplicate nodes each result produces, and returns content in reading
+order so "the first one" and "the fourth one" mean what a person would count.
+
+**Never emit the prompt, never emit nothing.** One reply carried the answer *and* the
+vault excerpts, the step transcript and 4 KB of raw element JSON — a weak model copying
+its instructions back out. Two other turns ("fortuner song", "play the first song")
+produced no reply at all, which reads as a crash. `_presentable` in the orchestrator
+cuts at the first scaffolding marker and substitutes an honest sentence for silence.
+
+**Correlation ids are load-bearing.** `plan.approval` published without one meant the
+Voice agent could not tell the turn began by speaking, so it stayed silent and the plan
+timed out after 180 s. Any event that *ends* something a user is waiting on must carry
+the correlation id.
+
+---
+
+## 5. Architecture, briefly
+
+```
+apps/desktop/     HUD — Corona view, Orrery view, panels
+core/helios/
+  orchestrator.py   turn handling; single exit point is _finish()
+  bus.py            async pub/sub, `domain.subject.verb` topics
+  permissions/      levels, policy engine, hash-chained audit, undo
+  providers/        catalog (42), adapters, privacy-tier router
+  skills/           43 skills, each bound to a gated capability
+  agents/           14 agents
+  memory/           Obsidian vault + SQLite FTS index
+  voice/            wake word, STT, TTS, speakable, consent
+  hotkey.py         Win32 RegisterHotKey, own message-loop thread
+  overlay.py        floating dial, separate process, WS client
+  interaction.py    ask_user — pause a plan and wait for an answer
+```
+
+**The turn flow.** `handle_command` → build context (working context + recalled notes +
+machine state) → `planner.pursue()` → agent loop → `_finish()` (records working state,
+speaks if the turn began by voice).
+
+**The agent loop** (`PlannerAgent.pursue`) is the important recent change. It was
+single-shot: one model call, one batch of tool calls, turn over — which is why anything
+needing "look, then decide" stopped after the looking. Now each round sees every step
+already taken and its result; when the model stops calling tools, its text is the
+answer. Bounded at 6 rounds / 24 steps. A failed step stops the loop rather than
+planning on top of something that did not happen.
+
+**Skills are the only way Helios touches anything.** A skill whose capability is not in
+`CAPABILITIES` fails to register — the set of things Helios can do is always a subset of
+what the permission engine can gate. Skills are never invoked directly; `registry.run`
+wraps every call in `engine.execute`.
+
+---
+
+## 6. State as of this writing
+
+**Built and working:** all 14 agents; 43 skills; agent loop; Obsidian memory with
+working-context session notes; voice (wake word, STT, TTS, global hotkey, spoken
+approval, speakable output); screen reading and control via UI Automation; the Corona
+and Orrery views; `.env` configuration; 42-provider router.
+
+**Device mesh — desktop half done (2026-08-04).** Pairing by six-digit code (two-minute
+window, three attempts, burned on use), per-device tokens, per-capability grants
+defaulting to read-only, immediate revoke, emergency disconnect. `/api/device/*` for
+paired devices, `/api/mesh/*` for the user. `agents-remote/companion.py` is a reference
+client using only the standard library — it proves the protocol and is what a mobile
+app should be written against. Remote devices are hard-capped below level 3.
+
+Two honest limits: this is **LAN trust with a paired bearer token, not zero-trust**
+(mTLS with pinned certs is the right end state), and the daemon binds to loopback by
+default so another device cannot reach it until started with `--host 0.0.0.0`. The
+`/api/mesh` response reports `reachable: false` in that state rather than letting
+pairing mysteriously time out.
+
+**Not built:** a mobile companion app (the protocol is ready for one), the Tauri shell
+(needs Rust; the HUD runs as a web app), plugin SDK (Phase 5), OCR, browser DOM control
+via CDP, email/chat in the Communication agent.
+
+**Known weak point:** the connected model is `poolside/laguna-s-2.1:free` via OpenRouter
+— a coding-oriented free model that is the weakest link in planning and tool use. Much
+of the "it said it couldn't do that" behaviour traces to model quality, not missing
+capability. Pinning `HELIOS_ROUTE_REASONING` to something stronger in `.env` is the
+single highest-leverage improvement available.
+
+**Environment notes:** RTX 3050 (4 GB) — CUDA present but cuBLAS/cuDNN are not, so
+Whisper runs on CPU; `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12` would give
+roughly a 10× speedup. Security agent legitimately reports MySQL (3306), PostgreSQL
+(5432) and SMB (445) listening beyond loopback on this machine.
+
+---
+
+## 7. How the user works
+
+- Wants the plan before implementation, and approves before building.
+- Values honesty about what is not built over optimistic framing. Say "not built" plainly.
+- Reports problems from real use; each one so far has traced to a genuine bug worth
+  fixing rather than a misunderstanding. Diagnose with real data before theorising —
+  every time a cause was guessed at in this project, the guess was wrong.
+- Asks for ambitious visual work and supplies references; follow the reference's *form*
+  while keeping the established palette.

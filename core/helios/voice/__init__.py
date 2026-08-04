@@ -2,7 +2,7 @@
 
 from helios.voice.pipeline import VoicePipeline, VoiceResult
 from helios.voice.pipeline import pipeline as voice_pipeline
-from helios.voice.speakable import speakable
+from helios.voice.speech import speakable
 
 # Exported as `voice_pipeline`, not `pipeline`: re-exporting the singleton under the
 # same name as the `helios.voice.pipeline` module makes the module unreachable.

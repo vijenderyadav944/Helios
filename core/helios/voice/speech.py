@@ -41,7 +41,23 @@ _POSIX_PATH = re.compile(r"(?<![\w:])/(?:[^/\s\"'<>|]+/)+([^/\s\"'<>|]+)")
 
 _URL = re.compile(r"https?://(?:www\.)?([^/\s]+)\S*")
 _PID = re.compile(r"[\s(]*\b(?:with\s+)?(?:PID|pid|process id)\s*[:=#]?\s*\d+\)?", re.I)
-_HEX_ID = re.compile(r"\b[0-9a-f]{12,}\b")
+
+# A labelled digest, however short: "sha 9f3a2b1c", "md5: d41d8c…", "commit 4b825dc".
+_LABELLED_ID = re.compile(
+    r"[\s(]*\b(?:sha(?:1|256|512)?|md5|hash|checksum|digest|commit|guid|uuid)\s*[:=#]?\s*"
+    r"[0-9a-fA-F-]{6,}\)?",
+    re.I,
+)
+# An unlabelled hex blob. Eight is the length of a short git sha, but plain words are
+# spellable in hex too ("deadbeef", "facade"), so require at least one digit — no
+# English word qualifies, and no real identifier is all letters by accident.
+_HEX_ID = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b")
+
+# Removing an id from inside a parenthetical leaves the brackets and their commas
+# behind: "(pid 4821, sha 9f3a)" becomes ", )". Tidy those rather than reading them.
+_EMPTY_PARENS = re.compile(r"\(\s*[,;:]*\s*\)")
+_ORPHAN_CLOSE = re.compile(r"(?<![\w)])\s*[,;:]*\s*\)")
+_ORPHAN_OPEN = re.compile(r"\(\s*[,;:]+\s*")
 
 
 def speakable(text: str, *, max_chars: int = MAX_CHARS) -> str:
@@ -56,9 +72,14 @@ def speakable(text: str, *, max_chars: int = MAX_CHARS) -> str:
     out = _HEADING.sub("", out)
     out = _EMPHASIS.sub("", out)
 
-    # Long identifiers and process ids are noise to a listener.
+    # Identifiers and process ids are noise to a listener. Labelled digests go first,
+    # so the label is removed with its value rather than left dangling.
     out = _PID.sub("", out)
+    out = _LABELLED_ID.sub("", out)
     out = _HEX_ID.sub("", out)
+    out = _EMPTY_PARENS.sub("", out)
+    out = _ORPHAN_CLOSE.sub("", out)
+    out = _ORPHAN_OPEN.sub("(", out)
 
     # URLs first: a path regex sees `//www.example.com/x` as a path and would shred
     # the domain before the URL rule ever gets a look at it.

@@ -38,7 +38,7 @@ from helios.config import (
     set_secret,
 )
 from helios.orchestrator import orchestrator
-from helios.permissions import audit_log, engine
+from helios.permissions import audit_log, permission_engine as engine
 from helios.permissions.levels import Level, by_level
 from helios.providers import catalog, model_router as router
 from helios.voice import voice_pipeline
@@ -385,6 +385,228 @@ async def speak(body: SpeakBody) -> Response:
         raise HTTPException(400, str(exc)) from exc
     media = "audio/wav" if speech.fmt == "wav" else "audio/mpeg"
     return Response(content=speech.audio, media_type=media)
+
+
+# ---- device mesh ----------------------------------------------------------
+#
+# Two audiences here. The `/api/mesh/*` routes are for the user, behind the usual
+# token. The `/api/device/*` routes are for a paired device, authenticated by its own
+# token — deliberately a different credential, so revoking a phone does not require
+# rotating the one the HUD uses.
+
+
+@app.get("/api/mesh", dependencies=guarded)
+async def mesh_state() -> dict[str, Any]:
+    from helios.mesh import device_registry as registry
+    from helios.mesh import pairing_session as pairing
+
+    session = pairing.session
+    return {
+        "devices": registry.snapshot(),
+        "pairing": session.to_json() if session else None,
+        "thisDevice": _this_device(),
+    }
+
+
+@app.post("/api/mesh/pair", dependencies=guarded)
+async def open_pairing() -> dict[str, Any]:
+    from helios.mesh import pairing_session as pairing
+
+    session = await pairing.begin()
+    return {"pairing": session.to_json(), "connect": _this_device()}
+
+
+@app.delete("/api/mesh/pair", dependencies=guarded)
+async def close_pairing() -> dict[str, Any]:
+    from helios.mesh import pairing_session as pairing
+
+    await pairing.cancel()
+    return {"ok": True}
+
+
+class GrantBody(BaseModel):
+    capability: str
+    allow: bool = True
+
+
+@app.post("/api/mesh/{device_id}/grant", dependencies=guarded)
+async def set_grant(device_id: str, body: GrantBody) -> dict[str, Any]:
+    from helios.mesh import device_registry as registry
+    from helios.permissions.levels import CAPABILITIES, Level
+
+    if body.capability not in CAPABILITIES:
+        raise HTTPException(400, f"unknown capability '{body.capability}'")
+    if body.allow and CAPABILITIES[body.capability].level >= Level.HIGH:
+        # A remote device asking for a level 3+ capability is the shape of the worst
+        # thing that can go wrong here. Granting it needs more than one API call.
+        raise HTTPException(
+            403,
+            f"'{body.capability}' is level {int(CAPABILITIES[body.capability].level)} — "
+            f"remote devices cannot be granted level 3 or above",
+        )
+
+    changed = (
+        registry.grant(device_id, body.capability)
+        if body.allow
+        else registry.ungrant(device_id, body.capability)
+    )
+    if not changed:
+        raise HTTPException(404, "no such device, or the grant was already as requested")
+    return {"ok": True}
+
+
+@app.delete("/api/mesh/{device_id}", dependencies=guarded)
+async def revoke_device(device_id: str, forget: bool = False) -> dict[str, Any]:
+    from helios.mesh import device_registry as registry
+
+    ok = registry.forget(device_id) if forget else registry.revoke(device_id)
+    if not ok:
+        raise HTTPException(404, "no such device")
+    await bus.publish("mesh.revoked", {"device": device_id}, source="device")
+    return {"ok": True}
+
+
+@app.post("/api/mesh/revoke-all", dependencies=guarded)
+async def emergency_disconnect() -> dict[str, Any]:
+    """Drop every paired device at once."""
+    from helios.mesh import device_registry as registry
+
+    count = registry.revoke_all()
+    await bus.publish("mesh.revoked_all", {"count": count}, source="device")
+    return {"ok": True, "revoked": count}
+
+
+# ---- routes a paired device calls -----------------------------------------
+
+
+class RedeemBody(BaseModel):
+    code: str = Field(min_length=4, max_length=12)
+    name: str = Field(min_length=1, max_length=60)
+    kind: str = "phone"
+
+
+@app.post("/api/device/pair")
+async def redeem_pairing(body: RedeemBody, request: Request) -> dict[str, Any]:
+    """Unauthenticated by design — the pairing code *is* the authentication."""
+    from helios.mesh import PairingError
+    from helios.mesh import pairing_session as pairing
+
+    try:
+        device = await pairing.redeem(
+            body.code,
+            name=body.name,
+            kind=body.kind,
+            address=request.client.host if request.client else "",
+        )
+    except PairingError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+    return {
+        "deviceId": device.id,
+        "token": device.token,  # the only time this is ever returned
+        "name": device.name,
+        "grants": device.grants,
+    }
+
+
+async def _device_from(x_helios_device: str | None = Header(default=None)):
+    from helios.mesh import device_registry as registry
+
+    device = registry.authenticate(x_helios_device or "")
+    if device is None:
+        raise HTTPException(401, "unknown or revoked device")
+    return device
+
+
+@app.get("/api/device/hello")
+async def device_hello(request: Request, device=Depends(_device_from)) -> dict[str, Any]:
+    from helios.mesh import device_registry as registry
+
+    registry.touch(device, request.client.host if request.client else "")
+    return {
+        "name": device.name,
+        "grants": device.grants,
+        "host": _this_device(),
+    }
+
+
+class DeviceSkillBody(BaseModel):
+    skill: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/api/device/run")
+async def device_run(
+    body: DeviceSkillBody, request: Request, device=Depends(_device_from)
+) -> dict[str, Any]:
+    """Run a skill on behalf of a paired device, within what it has been granted."""
+    from helios.mesh import device_registry as registry
+    from helios.skills import SkillError, skill_registry
+
+    registry.touch(device, request.client.host if request.client else "")
+
+    target = skill_registry.get(body.skill)
+    if target is None:
+        raise HTTPException(404, f"no skill called '{body.skill}'")
+    if not device.may(target.capability):
+        # Checked here as well as in the permission engine: the engine gates *what*,
+        # this gates *who*, and a device should never reach the engine for something
+        # it was never granted.
+        raise HTTPException(
+            403,
+            f"{device.name} is not granted '{target.capability}'. "
+            f"Grant it in Settings if that is what you want.",
+        )
+
+    try:
+        result = await skill_registry.run(
+            body.skill, body.args, actor=f"device:{device.name}"
+        )
+    except SkillError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"result": result}
+
+
+class DeviceCommandBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/api/device/command")
+async def device_command(
+    body: DeviceCommandBody, request: Request, device=Depends(_device_from)
+) -> dict[str, Any]:
+    """A spoken or typed request forwarded from a paired device."""
+    from helios.mesh import device_registry as registry
+    from helios.voice import speakable
+
+    registry.touch(device, request.client.host if request.client else "")
+    reply = await orchestrator.handle_command(body.text, origin=f"device:{device.name}")
+    return {"reply": reply, "spoken": speakable(reply)}
+
+
+def _this_device() -> dict[str, Any]:
+    """How a companion should reach this machine."""
+    import socket
+
+    settings = Settings.load()
+    addresses = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            address = info[4][0]
+            if not address.startswith(("127.", "169.254.")) and address not in addresses:
+                addresses.append(address)
+    except OSError:
+        pass
+
+    return {
+        "name": socket.gethostname(),
+        "port": settings.server.port,
+        "addresses": addresses,
+        # Loopback-only binding means a phone cannot reach it yet. Say so rather than
+        # letting someone wonder why pairing times out.
+        "reachable": settings.server.host not in ("127.0.0.1", "localhost", "::1"),
+        "bind": settings.server.host,
+    }
 
 
 # ---- skills and plans -----------------------------------------------------
