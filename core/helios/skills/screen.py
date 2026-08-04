@@ -359,16 +359,50 @@ async def find_elements(
         # UI Automation is COM, and this runs on a thread-pool thread where nobody has
         # called CoInitialize. Without this the whole tree is simply unreadable.
         with auto.UIAutomationInitializerInThread(debug=False):
-            _, title, pairs = _search(auto, window, needle, control_type, MAX_ELEMENTS)
+            title, pairs = _settled(auto, window, needle, control_type)
             elements = [described for described, _ in pairs]
             return {
                 "window": title,
                 "count": len(elements),
                 "elements": elements,
                 "truncated": len(elements) >= MAX_ELEMENTS,
+                "pageContent": sum(1 for e in elements if not _is_chrome(e)),
             }
 
     return await asyncio.to_thread(_run)
+
+
+# A page mid-render exposes its window furniture long before its content. Asked right
+# after a search, UI Automation truthfully reports a tab strip and nothing else — and
+# Helios then tells the user the results "didn't load", when they were a second away.
+SETTLE_ATTEMPTS = 6
+SETTLE_PAUSE = 0.6
+
+
+def _settled(
+    auto: Any, window: str | None, needle: str, control_type: str | None
+) -> tuple[str, list[tuple[dict[str, Any], Any]]]:
+    """Read the screen, giving a loading page a moment to actually produce content.
+
+    Stops as soon as real content appears, so a page that is already settled costs
+    nothing. Only an empty or chrome-only reading is worth waiting on: those are the
+    two shapes a half-rendered page takes.
+    """
+    title, pairs = "", []
+    for attempt in range(SETTLE_ATTEMPTS):
+        _, title, pairs = _search(auto, window, needle, control_type, MAX_ELEMENTS)
+        if any(not _is_chrome(described) for described, _ in pairs):
+            return title, pairs
+        if attempt == 0:
+            log.debug("nothing but window furniture in %r — waiting for it to render", title)
+        time.sleep(SETTLE_PAUSE)
+
+    log.info(
+        "%r still shows no page content after %.1fs",
+        title,
+        SETTLE_ATTEMPTS * SETTLE_PAUSE,
+    )
+    return title, pairs
 
 
 @skill(
@@ -415,6 +449,19 @@ async def click_element(
         with auto.UIAutomationInitializerInThread(debug=False):
             root, found_in, pairs = _search(auto, window, needle, control_type, MAX_ELEMENTS)
             usable = [(d, e) for d, e in pairs if d["enabled"]]
+
+            # Same race as find_elements: asked to click a search result the instant
+            # the search was submitted, the target genuinely is not there yet. Give the
+            # page the same chance to render before declaring the thing missing.
+            for _ in range(SETTLE_ATTEMPTS):
+                if usable:
+                    break
+                time.sleep(SETTLE_PAUSE)
+                root, found_in, pairs = _search(
+                    auto, window, needle, control_type, MAX_ELEMENTS
+                )
+                usable = [(d, e) for d, e in pairs if d["enabled"]]
+
             if not usable:
                 # List what is actually around without the type filter — saying
                 # "nothing named" because no *Hyperlink* matched is misleading when

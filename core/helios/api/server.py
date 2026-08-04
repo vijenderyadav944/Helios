@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -858,9 +859,19 @@ async def websocket(ws: WebSocket) -> None:
         await ws.send_json({"topic": "hello", "payload": orchestrator.snapshot()})
         while True:
             event = await queue.get()
+            if ws.client_state is not WebSocketState.CONNECTED:
+                break
             await ws.send_json(event)
     except WebSocketDisconnect:
         pass
+    except RuntimeError as exc:
+        # Starlette raises a bare RuntimeError — not WebSocketDisconnect — when the
+        # socket was closed underneath us between `queue.get()` and the send. That is
+        # what a HUD refresh or a reconnecting overlay looks like from here: routine,
+        # and not worth an ERROR traceback that buries the faults that do matter.
+        if "close" not in str(exc).lower() and "disconnect" not in str(exc).lower():
+            raise
+        log.debug("websocket went away mid-send: %s", exc)
     except Exception:
         log.exception("websocket closed unexpectedly")
     finally:

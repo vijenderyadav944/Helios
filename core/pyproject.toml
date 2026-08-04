@@ -42,6 +42,11 @@ windows = [
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    # Not just for linting: tests/test_no_undefined_names.py runs it as an assertion.
+    # Every skill is a branch that only executes when someone asks for that exact
+    # thing, so a passing suite never means every line has been run — a NameError sat
+    # in skills/desktop.py until a user tried to search Spotify.
+    "pyflakes>=3.2",
     "ruff>=0.8",
     "mypy>=1.13",
 ]

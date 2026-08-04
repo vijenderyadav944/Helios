@@ -572,6 +572,9 @@ class PlannerAgent(Agent):
         # run the same call twice however many times the model proposes it.
         done_calls: set[str] = set()
         repeated: list[str] = []
+        # Consecutive rounds that ran nothing. One is a stumble worth nudging past; two
+        # means it is genuinely stuck and more rounds will not help.
+        barren = 0
         # Levels 0 and 1 never need asking, so anything at or below that is covered
         # from the start.
         approved_risk = 1
@@ -642,14 +645,27 @@ class PlannerAgent(Agent):
                     fresh.append(step)
 
             if not fresh:
-                # Every proposal was something already carried out. More rounds would
-                # produce more of the same, so stop and report on what was achieved.
-                log.info("stopping: round %d proposed only repeats", round_number + 1)
-                progress.append(
-                    "- (no new action taken — the same steps were proposed again)"
+                # Every proposal was something already carried out. Ending the task here
+                # was too harsh: asked to "open YouTube and play a song", the model
+                # re-proposed the open, and stopping on that meant it never reached the
+                # playing — the user got "I did not actually play any song", which is
+                # the one-step-and-stops complaint all over again. So say plainly what
+                # happened and let it try once more; only a second barren round stops.
+                barren += 1
+                log.info(
+                    "round %d proposed only repeats (%d in a row)", round_number + 1, barren
                 )
-                break
+                if barren >= 2:
+                    log.info("stopping: two rounds running produced nothing new")
+                    break
+                progress.append(
+                    "- (nothing new was run: every step proposed had already been done. "
+                    "Those steps are finished — move on to the part of the goal that is "
+                    "still outstanding, or say plainly what is stopping you.)"
+                )
+                continue
 
+            barren = 0
             proposed.steps = fresh
 
             # Approve once for the task, not once per round. Being asked again every

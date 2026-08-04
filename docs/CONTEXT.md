@@ -23,7 +23,7 @@ Owner: Vijender. Repo: `C:\Users\vijen\Desktop\Helios`. Licence Apache 2.0.
 | HUD | Vite + React + TypeScript + react-three-fiber (`localhost:5173`) |
 | Runtime data | `%LOCALAPPDATA%\Helios` — settings.json, token, audit.jsonl, memory.db |
 | Memory vault | `~\Documents\Helios Vault\Helios\` (markdown, Obsidian-compatible) |
-| Tests | 292 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
+| Tests | 308 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
 
 Start it:
 
@@ -205,6 +205,48 @@ vault excerpts, the step transcript and 4 KB of raw element JSON — a weak mode
 its instructions back out. Two other turns ("fortuner song", "play the first song")
 produced no reply at all, which reads as a crash. `_presentable` in the orchestrator
 cuts at the first scaffolding marker and substitutes an honest sentence for silence.
+
+**A passing suite does not mean every line has run.** `skills/desktop.py` called
+`os.startfile` and `os.path.expandvars` without importing `os`. The module imported
+fine, registered its skills fine, and 292 tests passed — because a NameError in a
+function body only fires when that line executes, and every skill is a branch reached
+only when someone asks for that exact thing. A user found it: "Search spotify for
+'bairan'" returned `NameError: name 'os' is not defined`.
+`tests/test_no_undefined_names.py` runs pyflakes over the package and fails on
+undefined names, which holds across every branch at once. It carries a canary test,
+because a static check that silently inspects nothing passes forever.
+
+**Pip-installed CUDA is present but unreachable.** `nvidia-cublas-cu12` and
+`nvidia-cudnn-cu12` put their DLLs in `site-packages/nvidia/*/bin`, which is on no
+search path. PyTorch registers those directories itself; CTranslate2, which
+faster-whisper runs on, does not — so installing the wheels changed nothing and the
+loader went on saying "cublas64_12.dll is not found", advising the user to install what
+they had just installed. `_enable_bundled_cuda()` calls `os.add_dll_directory` for each
+and prepends them to PATH (CTranslate2 needs both). Error text that recommends a fix
+must first check whether that fix is already applied.
+
+**A page mid-render is not an empty page.** UI Automation exposes a Chromium window's
+tab strip long before its document, so reading the screen the instant a search is
+submitted truthfully returns furniture and nothing else. Helios reported that as fact —
+"the results page didn't load any video thumbnails or titles" — when the results were a
+second away and correct when checked by hand. `_settled()` retries while a reading is
+empty or chrome-only (6 × 0.6s), and stops the moment real content appears, so a page
+that is already loaded pays nothing. `click_element` needed the same treatment: asked
+to click a result the instant the search was sent, the target genuinely is not there.
+The tell is a first reading of `{"count": 0, "elements": []}` followed by a second
+returning sixty.
+
+**The repeat guard reintroduced the bug it was near.** Stopping the whole loop on the
+first all-repeat round meant "open YouTube and play a song" ended at the open — the
+model re-proposed the open, the loop quit, and the user was told "I did not actually
+play any song". Now a barren round drops the repeats, tells the model plainly that
+those steps are finished and to move to what is outstanding, and only a *second*
+consecutive barren round stops the task.
+
+**A client going away is not an error.** Starlette raises a bare `RuntimeError`, not
+`WebSocketDisconnect`, when the socket closes between `queue.get()` and the send — so
+every HUD refresh logged an ERROR traceback, which is how the genuinely broken things
+get buried.
 
 **Correlation ids are load-bearing.** `plan.approval` published without one meant the
 Voice agent could not tell the turn began by speaking, so it stayed silent and the plan

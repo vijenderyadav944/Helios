@@ -122,6 +122,43 @@ async def test_an_identical_call_is_never_run_twice(tmp_path):
     assert target.read_text() == "first", "the first result must not be overwritten"
 
 
+async def test_one_barren_round_gets_a_nudge_rather_than_the_exit(tmp_path):
+    """Stopping on the first all-repeat round abandoned the rest of the goal.
+
+    Asked to "open YouTube and play a song", the model re-proposed the open. Treating
+    that as the end meant it never reached the playing, and the user was told "I did
+    not actually play any song" — the one-step-and-stops complaint, reintroduced by the
+    repeat guard itself.
+    """
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    planner = _ScriptedPlanner(
+        [
+            {"intent": "plan", "steps": [_step(a, "one")]},
+            {"intent": "plan", "steps": [_step(a, "one")]},   # barren
+            {"intent": "plan", "steps": [_step(b, "two")]},   # the real next step
+            {"intent": "conversation", "reply": "done"},
+        ]
+    )
+
+    await planner.pursue("open the thing, then use it")
+
+    assert b.exists(), "the loop gave up before doing the outstanding work"
+    nudge = [c for c in planner.contexts if "already been done" in c]
+    assert nudge, "the model should be told plainly that nothing new ran"
+
+
+async def test_two_barren_rounds_running_do_stop_it(tmp_path):
+    planner = _ScriptedPlanner(
+        [{"intent": "plan", "steps": [_step(tmp_path / "a.txt", "one")]}] * MAX_ROUNDS
+    )
+
+    await planner.pursue("go round in circles")
+
+    plan = next(iter(planner.plans.values()))
+    assert len([s for s in plan.steps if s.status is StepStatus.DONE]) == 1
+    assert len(planner.contexts) <= 3, "should stop after the second barren round"
+
+
 async def test_a_repeat_does_not_block_genuinely_new_work(tmp_path):
     """Only the duplicate is dropped; a fresh step in the same round still runs."""
     a, b = tmp_path / "a.txt", tmp_path / "b.txt"
