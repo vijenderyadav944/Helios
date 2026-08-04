@@ -119,6 +119,20 @@ names a song you can see in the list, click that entry by its actual on-screen t
 When a request is an ordinary follow-up like "play it", "that one" or "the next one", \
 it refers to what is on screen right now — look, then act. Do not answer that you are \
 unsure which item is meant without calling `find_elements` first.
+
+Picking between search results. `find_elements` returns `views`, `seconds`, `age` and \
+`looksOfficial` alongside each name, so judge on those rather than on position alone. \
+For a song, the real thing is usually the one with by far the most views, on the \
+artist's or label's own channel, running roughly three to six minutes. Treat as \
+unlikely: anything under about a minute (a short or a teaser), an hour-plus item (a \
+compilation or a loop), and titles saying cover, remix, reaction, lyrics, slowed, \
+reverb or karaoke — unless that is what was asked for.
+
+If one candidate is the clear winner, play it and say which one and why in a few \
+words. If two or three are genuinely close, call `ask_user` naming them with their \
+view counts and let the user choose — that question is welcome, unlike a permission \
+prompt for clicking. Never make the user pick from a list of ten, and never stop to \
+ask when there is an obvious answer.
 - Use the fewest tools that do the job, and prefer lower-risk ones where either works.
 - Never call destructive tools the user did not ask for.
 

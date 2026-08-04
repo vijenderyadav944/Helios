@@ -288,7 +288,7 @@ async def press_keys(keys: str) -> dict[str, Any]:
 
 @skill(
     name="scroll",
-    capability="input.control",
+    capability="input.navigate",
     description="Scroll the window under the cursor. Positive scrolls up, negative down.",
     parameters={
         "amount": {"type": "integer", "description": "Notches; negative scrolls down"},
@@ -319,7 +319,7 @@ async def scroll(amount: int, x: int | None = None, y: int | None = None) -> dic
 
 @skill(
     name="control_media",
-    capability="input.control",
+    capability="input.navigate",
     description=(
         "Play, pause, skip or change the volume of whatever is playing — Spotify, a "
         "video in the browser, any player. Windows routes these to the active player, "

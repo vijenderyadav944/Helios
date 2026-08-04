@@ -68,12 +68,20 @@ CAPABILITIES: dict[str, Capability] = dict(
         _cap("model.infer", Level.SAFE, "Send a prompt to a connected AI provider"),
         _cap("voice.listen", Level.SAFE, "Capture microphone audio for a single utterance"),
         _cap("voice.speak", Level.SAFE, "Speak a response aloud"),
+        # Driving something already on screen — clicking a named link or video,
+        # scrolling, the media transport keys, opening a page. Every one of these is
+        # what a user does absent-mindedly a hundred times a day, and every one is
+        # undone by clicking something else. Gating them behind a prompt taught people
+        # to approve without reading, which is what makes the level 3 and 4 prompts
+        # worth anything. The risk in "click" is not clicking — it is *what* is
+        # clicked, so that judgement lives in `_RISKY_TARGET` in skills/screen.py.
+        _cap("input.navigate", Level.SAFE, "Click a named on-screen element, scroll, or use the media keys"),
+        _cap("browser.navigate", Level.SAFE, "Open a URL or run a web search"),
         # -- level 2 : medium -------------------------------------------------
         _cap("file.write", Level.MEDIUM, "Create or modify a file", undo="file.restore"),
         _cap("file.move", Level.MEDIUM, "Move or rename a file", undo="file.move_back"),
         _cap("file.compress", Level.MEDIUM, "Compress files into an archive"),
         _cap("clipboard.write", Level.MEDIUM, "Write to the clipboard", undo="clipboard.restore"),
-        _cap("browser.navigate", Level.MEDIUM, "Open a URL in the browser"),
         _cap("browser.interact", Level.MEDIUM, "Click, type and fill forms in the browser"),
         _cap("browser.download", Level.MEDIUM, "Download a file"),
         _cap("app.install", Level.MEDIUM, "Install software", undo="app.uninstall"),

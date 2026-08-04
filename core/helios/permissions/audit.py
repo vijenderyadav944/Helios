@@ -131,14 +131,32 @@ class AuditLog:
         self._lock = threading.Lock()
         self._tip = self._read_tip()
 
-    def _read_tip(self) -> str:
+    def _read_tip(self, *, attempts: int = 12, pause: float = 0.05) -> str:
         if not self.path.exists():
             return GENESIS
+
         last = None
-        with self.path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                if line.strip():
-                    last = line
+        for attempt in range(attempts):
+            try:
+                with self.path.open("r", encoding="utf-8") as fh:
+                    last = None
+                    for line in fh:
+                        if line.strip():
+                            last = line
+                break
+            except PermissionError:
+                # Another process holds the write lock. On Windows that surfaces as a
+                # bare PermissionError, and since this runs at import time it took the
+                # whole CLI down whenever the daemon happened to be writing. Waiting is
+                # correct: the lock is held for a single append.
+                if attempt == attempts - 1:
+                    log.warning(
+                        "audit log busy after %.1fs — continuing without the tip",
+                        attempts * pause,
+                    )
+                    return GENESIS
+                time.sleep(pause)
+
         if not last:
             return GENESIS
         try:

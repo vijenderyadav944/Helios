@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
@@ -361,6 +362,9 @@ async def find_elements(
         with auto.UIAutomationInitializerInThread(debug=False):
             title, pairs = _settled(auto, window, needle, control_type)
             elements = [described for described, _ in pairs]
+            for element in elements:
+                element.update(_annotate(element["name"]))
+            _attach_loose_facts(elements)
             return {
                 "window": title,
                 "count": len(elements),
@@ -370,6 +374,114 @@ async def find_elements(
             }
 
     return await asyncio.to_thread(_run)
+
+
+# Accessibility names on a results page carry more than a title — YouTube folds the
+# view count, the age and the length into the same string. Pulling them out as fields
+# lets the model compare candidates on evidence ("6.6M views, 4 minutes, official
+# channel") instead of guessing from wording alone.
+_VIEWS = re.compile(r"([\d.,]+)\s*([KMB])?\s*views?", re.I)
+# One unit at a time, summed. A single pattern with every part optional matches the
+# empty string at position 0 and reports nothing, which is how "4 minutes, 54 seconds"
+# came back with no duration at all.
+_UNIT = re.compile(r"(\d+)\s*(hours?|minutes?|seconds?)\b", re.I)
+_UNIT_SECONDS = {"h": 3600, "m": 60, "s": 1}
+_CLOCK = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b")
+_AGE = re.compile(r"\b(\d+)\s*(second|minute|hour|day|week|month|year)s?\s*ago\b", re.I)
+# The words channels put on the canonical upload, as opposed to a fan re-upload.
+_OFFICIAL = re.compile(r"\b(?:official|vevo|records|music\s+video|verified)\b", re.I)
+_SCALE = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+
+
+def _annotate(name: str) -> dict[str, Any]:
+    """Facts hiding inside an accessibility name, pulled out so they can be compared."""
+    facts: dict[str, Any] = {}
+
+    match = _VIEWS.search(name)
+    if match:
+        try:
+            count = float(match.group(1).replace(",", ""))
+            facts["views"] = int(count * _SCALE.get((match.group(2) or "").lower(), 1))
+        except ValueError:
+            pass
+
+    clock = _CLOCK.search(name)
+    if clock:
+        parts = [int(p) for p in clock.groups() if p is not None]
+        facts["seconds"] = (
+            parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3
+            else parts[0] * 60 + parts[1]
+        )
+    else:
+        total = sum(
+            int(value) * _UNIT_SECONDS[unit[0].lower()]
+            for value, unit in _UNIT.findall(name)
+        )
+        if total:
+            facts["seconds"] = total
+
+    age = _AGE.search(name)
+    if age:
+        facts["age"] = f"{age.group(1)} {age.group(2)}s ago"
+    if _OFFICIAL.search(name):
+        facts["looksOfficial"] = True
+    return facts
+
+
+# A node that is nothing but a statistic: "272M views", "5 months ago". YouTube renders
+# these beside the title rather than inside it, so on their own they are noise — and the
+# title they belong to has no view count without them.
+_BARE_FACT = re.compile(r"^\s*(?:[\d.,]+\s*[KMB]?\s*views?|\d+\s*\w+\s*ago)\s*$", re.I)
+
+# How far a statistic may sit from its title and still belong to it. A results row is
+# roughly this tall; anything further away is a different video.
+FACT_PROXIMITY = 140
+# How far left or right, too. Results are columns; this keeps a number with its title.
+FACT_COLUMN = 220
+
+
+def _attach_loose_facts(elements: list[dict[str, Any]]) -> None:
+    """Fold standalone statistics into the result they describe.
+
+    Without this the model sees "Bairan (Official Video)" and, separately and
+    unattached, "272M views" — and cannot tell which of six results the number is for.
+    Comparing candidates on view count only works once the number is on the candidate.
+    """
+    loose = [
+        element
+        for element in elements
+        if _BARE_FACT.match(element["name"]) and (element.get("views") or element.get("age"))
+    ]
+    if not loose:
+        return
+
+    # Only a clickable result can own a view count. Without this restriction the
+    # nearest neighbour on a watch page turned out to be "Live chat replay", which
+    # duly acquired the video's 272M views — a confident, useless fact.
+    targets = [
+        element
+        for element in elements
+        if _is_primary(element) and not _BARE_FACT.match(element["name"])
+    ]
+    for fact in loose:
+        # Nearest title on the same row or just above it — the reading order a person
+        # would use to decide which number goes with which video.
+        candidates = [
+            target
+            for target in targets
+            if 0 <= fact["y"] - target["y"] <= FACT_PROXIMITY
+            # ...and in the same column. A results row stacks title over statistics at
+            # the same left edge; a number that is merely *near* something vertically
+            # is as likely to belong to a sidebar item, which is how a recommendation
+            # ended up claiming the main video's 272M views.
+            and abs(fact["x"] - target["x"]) <= FACT_COLUMN
+        ]
+        if not candidates:
+            continue
+        owner = min(candidates, key=lambda t: (fact["y"] - t["y"], abs(fact["x"] - t["x"])))
+        for key in ("views", "age"):
+            if key in fact and key not in owner:
+                owner[key] = fact[key]
 
 
 # A page mid-render exposes its window furniture long before its content. Asked right
@@ -405,9 +517,38 @@ def _settled(
     return title, pairs
 
 
+# Clicking is harmless; clicking *this* is not. These are the labels behind which sits
+# something you cannot take back — money moving, an account going away, a file being
+# destroyed. Everything else (a video, a link, a search result, a play button) goes
+# through at level 1 without interrupting anyone.
+_RISKY_TARGET = re.compile(
+    r"\b(?:"
+    r"delete|remove|erase|wipe|destroy|permanently|"
+    r"uninstall|reset|restore\s+factory|format|"
+    r"buy|purchase|pay|checkout|order|subscribe|upgrade|renew|billing|"
+    r"confirm|proceed|accept|agree|authorise|authorize|"
+    r"send|post|publish|submit|share|"
+    r"deactivate|close\s+account|cancel\s+(?:subscription|plan)|"
+    r"sign\s+out|log\s+out|revoke|disable|"
+    r"allow|grant|install|trust|"
+    r"unfriend|unfollow|block|report"
+    r")\b",
+    re.I,
+)
+
+
+def _risky(name: str) -> bool:
+    """Is this the kind of thing that should be confirmed before it is clicked?"""
+    return bool(_RISKY_TARGET.search(name))
+
+
 @skill(
     name="click_element",
-    capability="input.control",
+    # Level 1. Clicking a named thing on screen is how you use a computer, and a
+    # confirmation for every video and link is what trains people to approve without
+    # reading — which is precisely what makes the level 3 and 4 prompts worthless.
+    # Targets that look irreversible are escalated below, one at a time.
+    capability="input.navigate",
     description=(
         "Find something on screen by its name and click it — a button, a link, a video "
         "in a list of results. Prefer this over `click`: it targets a named thing, so "
@@ -518,9 +659,29 @@ async def click_element(
             return {**described, "scrolled": scrolled, "window": found_in, "raised": raised}
 
     target = await asyncio.to_thread(_locate)
-    # Reuse the gated click rather than driving SendInput here: one code path for
-    # input means one place where the audit record is written.
-    await click_at(x=target["x"], y=target["y"])
+
+    # The target is only known once it has been found, so the risk check happens here
+    # rather than at the gate. A video or a link goes straight through; something that
+    # reads as irreversible asks first, naming what it is about to press.
+    if _risky(target["name"]):
+        from helios.permissions import ActionRequest, permission_engine as engine
+
+        async def _guarded() -> None:
+            await click_at(x=target["x"], y=target["y"])
+
+        await engine.execute(
+            ActionRequest(
+                capability="input.control",
+                actor="vision",
+                summary=f"Click '{target['name'][:70]}' in {target['window'][:40]}",
+                detail={"reason": "the label suggests this cannot be undone"},
+            ),
+            _guarded,
+        )
+    else:
+        # One code path for input means one place where the audit record is written.
+        await click_at(x=target["x"], y=target["y"])
+
     return {
         "clicked": target["name"],
         "type": target["type"],

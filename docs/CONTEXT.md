@@ -23,7 +23,7 @@ Owner: Vijender. Repo: `C:\Users\vijen\Desktop\Helios`. Licence Apache 2.0.
 | HUD | Vite + React + TypeScript + react-three-fiber (`localhost:5173`) |
 | Runtime data | `%LOCALAPPDATA%\Helios` — settings.json, token, audit.jsonl, memory.db |
 | Memory vault | `~\Documents\Helios Vault\Helios\` (markdown, Obsidian-compatible) |
-| Tests | 308 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
+| Tests | 346 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
 
 Start it:
 
@@ -70,6 +70,27 @@ and the user finds out mid-request.
 lists every step with the exact summary its individual confirmation would have shown.
 Level 4 is exempt and always re-asks. A four-round task producing four prompts is how
 people learn to click Allow without reading.
+
+**Confirmation is a budget, and clicking spends it badly.** Clicking a video, scrolling,
+the media keys and opening a URL were all level 2, and `input.control` was additionally
+flagged irreversible — so they confirmed twice over. A prompt for every video is how
+people learn to approve without reading, which is precisely what makes the level 3 and 4
+prompts worth anything. The risk in a click was never the clicking; it is what sits
+underneath. So `input.navigate` and `browser.navigate` are level 1, and the judgement
+moved to the target's own label: `_RISKY_TARGET` in `skills/screen.py` escalates a
+click to a confirmation when the thing being pressed reads as irreversible (delete,
+buy, confirm, send, uninstall, sign out). Raw `input.control` — blind coordinate clicks
+and arbitrary typing — keeps its level 2 prompt, because it is not navigation.
+
+**Ask the useful question instead.** The prompt worth interrupting for is not "may I
+click?" but "which of these did you mean?". `find_elements` annotates each result with
+`views`, `seconds`, `age` and `looksOfficial` pulled out of its accessibility name, so
+the model can pick the real song rather than the lyrics re-upload. Two caveats learned
+live: statistics arrive as *separate* nodes from the title, so `_attach_loose_facts`
+folds them in — and proximity alone is not ownership. Attaching by nearest neighbour
+gave a button ("Live chat replay") the video's 272M views, then gave them to a sidebar
+recommendation. It now requires a clickable target in the same column. Reliable on a
+row-based results page; approximate on a watch page, where the layout is not rows.
 
 **Automations are capped at level 2.** A rule that fires while the user is away cannot
 ask first, so it is not permitted to do anything that would require asking. Refused at
