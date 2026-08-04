@@ -16,6 +16,10 @@ apps/desktop/dist/
 apps/desktop/.vite/
 *.tsbuildinfo
 
+/docs/ROADMAP.md
+/docs/context.md
+/LINKEDIN.md
+
 # Rust / Tauri
 target/
 apps/desktop/src-tauri/target/

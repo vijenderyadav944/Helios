@@ -8,6 +8,12 @@ and security, and reports back — always under your control, always with an aud
 
 > Named for the Greek sun god, who *sees all and hears all* and reports what he saw.
 
+![The Corona — a WebGL star whose surface is live system state, with all fourteen agents on the orbit rail](docs/screenshots/hud-01-corona.png)
+
+*Everything in that frame is live: the health score, the fibril churn tracking CPU, one
+sunspot per open alert, and the security findings on the right are real ones from the
+machine it is running on.*
+
 ---
 
 ## Status
@@ -103,6 +109,24 @@ per agent, ordered outward to match the orbit rail. When an agent starts working
 camera flies to its planet; when things go quiet it pulls back to the whole system. The
 navigation *is* the status display. The Device and Memory agents get networked globes —
 glowing graticules with data points that light up as those agents work.
+
+![The Orrery — thirteen agent worlds orbiting the star, ordered outward to match the rail](docs/screenshots/hud-02-orrery.png)
+
+`Ctrl+K` opens the command palette. Every skill is listed with what it does and the
+permission level it runs at, so what Helios can do is never a mystery.
+
+![The command palette, listing skills with their permission levels](docs/screenshots/hud-03-palette.png)
+
+`Ctrl+M` opens the memory browser, which reads the same Obsidian vault you can open
+yourself.
+
+### Capturing these
+
+With `helios serve` and the HUD both running:
+
+```bash
+node scripts/shoot-hud.mjs
+```
 
 ---
 
@@ -239,6 +263,22 @@ helios memory vault "D:\Notes\My Vault"
 Search is SQLite FTS5, plus semantic search when an embedding provider is connected.
 Set `privacy: private` in a note's frontmatter and its contents are only ever embedded
 on-device, and are withheld from any prompt routed to a cloud model.
+
+### Helios Memory — the same vault, as a sky
+
+**Helios Memory** is the second half of this: the same markdown vault rendered as a
+navigable universe, where every note is a star coloured by how recently you touched it.
+It reads and writes the identical frontmatter format, so a memory the agent mesh writes
+here shows up there, and one imported there is available to the agents on their next
+scan.
+
+![Helios Memory — the vault as a navigable sky, projects as worlds](docs/screenshots/memory-01-cosmos.png)
+
+There is no search bar. You ask a question and the sky rearranges: everything irrelevant
+dims, the memories that answer you glide forward into a constellation, and the written
+answer names its sources.
+
+![Recall — the sky dimmed, matching memories drawn into a constellation with the answer beside it](docs/screenshots/memory-02-recall.png)
 
 ---
 
