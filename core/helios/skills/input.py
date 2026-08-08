@@ -76,6 +76,96 @@ MEDIA_KEYS: dict[str, int] = {
     "volumedown": 0xAE,
 }
 
+# Players advertise the current track in their window title and revert to a plain name
+# when nothing is playing — Spotify sits at "Spotify Premium" until it starts, then
+# becomes "Song • Artist". That difference is the cheapest honest answer to "is it
+# actually playing?", and it needs no extra permission because the title is already
+# readable at level 0.
+_PLAYER_PROCESSES = {
+    "spotify.exe", "vlc.exe", "musicbee.exe", "foobar2000.exe", "itunes.exe",
+    "applemusic.exe", "wmplayer.exe", "aimp.exe", "winamp.exe", "deezer.exe",
+    "tidal.exe", "youtubemusic.exe",
+}
+# Titles that mean "open but idle". Anything else in a player window is a track.
+_IDLE_TITLES = {
+    "spotify", "spotify premium", "spotify free", "vlc media player", "vlc",
+    "musicbee", "foobar2000", "itunes", "apple music", "windows media player",
+    "aimp", "winamp", "deezer", "tidal", "youtube music", "advertisement",
+}
+
+
+# Browsers play media constantly but never say so in the title, so they cannot be
+# treated as evidence either way — only as a reason not to claim silence.
+_BROWSER_PROCESSES = {
+    "brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe",
+    "vivaldi.exe", "arc.exe", "zen.exe",
+}
+_MEDIA_SITES = ("youtube", "spotify", "soundcloud", "netflix", "prime video", "hotstar",
+                "jiocinema", "twitch", "vimeo", "apple music", "gaana", "wynk")
+
+
+def browser_media_present() -> bool:
+    """Is a browser sitting on something that plays? Not proof it is playing."""
+    return any(
+        any(site in title.lower() for site in _MEDIA_SITES)
+        for title in _window_titles(_BROWSER_PROCESSES)
+    )
+
+
+def now_playing() -> str | None:
+    """What is playing right now, from the players' own window titles.
+
+    Returns None when nothing is. Deliberately conservative: an unrecognised title in
+    a player window counts as a track, but a player sitting on its own name does not.
+    """
+    titles = _window_titles(_PLAYER_PROCESSES, skip_idle=True)
+    return titles[0] if titles else None
+
+
+def _window_titles(processes: set[str], *, skip_idle: bool = False) -> list[str]:
+    """Visible window titles belonging to any of the named processes.
+
+    ctypes rather than pywin32: user32 is already a dependency of everything else in
+    this module, and reading a window title is not worth a new package.
+    """
+    if sys.platform != "win32":
+        return []
+    try:
+        import psutil
+    except ImportError:
+        return []
+
+    user32 = ctypes.windll.user32
+    found: list[str] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def _visit(handle: int, _: int) -> bool:
+        if not user32.IsWindowVisible(handle):
+            return True
+        length = user32.GetWindowTextLengthW(handle)
+        if length <= 0:
+            return True
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        title = buffer.value.strip()
+        if not title or (skip_idle and title.lower() in _IDLE_TITLES):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        try:
+            name = psutil.Process(pid.value).name().lower()
+        except Exception:
+            return True
+        if name in processes:
+            found.append(title)
+        return True
+
+    try:
+        user32.EnumWindows(_visit, 0)
+    except Exception:
+        return []
+    return found
+
 KEYS: dict[str, int] = {
     "enter": 0x0D, "return": 0x0D, "tab": 0x09, "escape": 0x1B, "esc": 0x1B,
     "space": 0x20, "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "insert": 0x2D,
@@ -347,7 +437,8 @@ async def scroll(amount: int, x: int | None = None, y: int | None = None) -> dic
 )
 async def control_media(action: str, repeat: int = 1) -> dict[str, Any]:
     _require_windows()
-    code = MEDIA_KEYS.get(action.strip().lower().replace(" ", "").replace("_", ""))
+    verb = action.strip().lower().replace(" ", "").replace("_", "")
+    code = MEDIA_KEYS.get(verb)
     if code is None:
         raise SkillError(
             f"'{action}' is not a media action — try play, pause, next, previous, "
@@ -355,6 +446,7 @@ async def control_media(action: str, repeat: int = 1) -> dict[str, Any]:
         )
 
     times = max(1, min(int(repeat or 1), 20))
+    before = await asyncio.to_thread(now_playing)
 
     def _run() -> None:
         for _ in range(times):
@@ -366,6 +458,41 @@ async def control_media(action: str, repeat: int = 1) -> dict[str, Any]:
             time.sleep(STEP_DELAY * 2)
 
     await asyncio.to_thread(_run)
+
+    # Pressing a key is not the same as something happening. A play key sent to an app
+    # with no loaded track does nothing at all, and reporting "played" regardless is
+    # how Helios came to claim it had started a playlist that never made a sound.
+    if verb in {"play", "pause", "playpause", "next", "previous", "stop"}:
+        after = None
+        for _ in range(6):
+            await asyncio.sleep(0.4)
+            after = await asyncio.to_thread(now_playing)
+            if after != before:
+                break
+
+        result = {
+            "action": verb,
+            "wasPlaying": before,
+            "nowPlaying": after,
+            "changed": after != before,
+            # The one field a caller should believe when reporting back to the user.
+            "playing": bool(after),
+        }
+
+        # A dedicated player advertises its track in the title, so silence there really
+        # does mean silence. A browser does not: the title is the page name whether the
+        # video is running or paused. Reporting "nothing is playing" on that basis is a
+        # false negative, so say "cannot tell" and let the caller phrase it honestly.
+        if not after and await asyncio.to_thread(browser_media_present):
+            result["playing"] = None
+            result["verified"] = False
+            result["note"] = (
+                "media in a browser cannot be confirmed from the window title — the "
+                "key was sent, but whether the video resumed is unknown from here"
+            )
+        else:
+            result["verified"] = True
+        return result
     return {"action": action, "repeated": times}
 
 

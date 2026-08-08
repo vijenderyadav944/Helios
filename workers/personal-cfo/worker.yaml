@@ -1,0 +1,49 @@
+apiVersion: workforce/v1
+id: personal.cfo
+name: Personal CFO
+version: 1.0.0
+author: helios
+license: Apache-2.0
+category: finance
+
+description: >
+  Reads your statement exports, tells you where the money actually went, and forecasts
+  the months ahead from your own history rather than from averages.
+
+runtime:
+  sdk: ">=1.0,<2.0"
+  entrypoint: worker.py:PersonalCFO
+
+identity:
+  role: Financial Controller
+  voice: states figures, shows the arithmetic, never rounds a shortfall away
+
+goals:
+  - Categorise from the user's own past decisions, not from a generic merchant list
+  - Say when the data is too thin to forecast, instead of extrapolating from noise
+
+permissions:
+  - id: file.read
+    reason: Read the bank or card statement exports you point it at
+  - id: memory.write
+    reason: Remember your categories so you only classify a merchant once
+
+memory:
+  global: read
+  project: write
+  private: write
+
+skills:
+  - expense-analysis
+  - budgeting
+  - forecasting
+
+tools:
+  - analyse_spending
+  - forecast_months
+  - categorise
+  - correct_category
+
+dependencies:
+  services:
+    - memory

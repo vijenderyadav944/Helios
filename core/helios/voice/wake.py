@@ -97,7 +97,18 @@ class WakeWordListener:
             channels=1,
             callback=callback,
         ):
-            log.info("wake word listener active: '%s'", self.wake_word)
+            log.info(
+                "wake word listener active, matching %r", active_phrase(self.wake_word)
+            )
+            # Deliberately *not* microphone_state() here: this loop already holds the
+            # input stream, and opening a second one to measure it returns silence on
+            # Windows regardless of the real signal. Measuring the frames we are
+            # already receiving is both accurate and free. (Learned the hard way —
+            # the second-stream reading said "muted" while push-to-talk worked fine.)
+            heard_anything = False
+            frames_seen = 0
+            loudest = 0.0
+            best_score = 0.0
             while self._running:
                 frame = await queue.get()
                 samples = np.frombuffer(frame, dtype=np.int16)
@@ -106,6 +117,25 @@ class WakeWordListener:
                     preroll.append(frame)
                     scores = model.predict(samples)
                     score = max(scores.values()) if scores else 0.0
+
+                    # Health from the stream we already have. Roughly every 12 seconds
+                    # report the loudest frame and the best score seen, so "it is not
+                    # working" can be answered with numbers instead of guesses.
+                    frames_seen += 1
+                    loudest = max(loudest, float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))))
+                    best_score = max(best_score, score)
+                    if frames_seen % 150 == 0:
+                        if loudest >= SILENCE_RMS:
+                            heard_anything = True
+                        log.info(
+                            "wake listener: loudest frame %.0f rms, best score %.3f "
+                            "(threshold %.2f) over the last %d frames%s",
+                            loudest, best_score, self.threshold, 150,
+                            "" if heard_anything else " — no audio above the noise floor",
+                        )
+                        loudest = 0.0
+                        best_score = 0.0
+
                     if score >= self.threshold:
                         await bus.publish(
                             "voice.wake",
@@ -140,6 +170,57 @@ def _is_quiet(samples: Any, threshold: int = 500) -> bool:
 
 _model_cache: Any = None
 
+# openWakeWord ships no "hey helios" model and there is no way to make one at runtime —
+# it needs training. Until a custom model is dropped in, the phrase that actually works
+# is this one, and saying so out loud is the whole point: a user told the wake word is
+# "hey_helios" will say "Hey Helios" forever and never once be heard.
+FALLBACK_MODEL = "hey_jarvis"
+FALLBACK_PHRASE = "Hey Jarvis"
+
+
+def _model_dir() -> Any:
+    import openwakeword
+    from pathlib import Path
+
+    return Path(openwakeword.__file__).parent / "resources" / "models"
+
+
+def _models_present() -> bool:
+    return any(_model_dir().glob("*.onnx"))
+
+
+def ensure_models(*, timeout: float = 300.0) -> bool:
+    """Fetch the pretrained models if they are not on disk yet.
+
+    A fresh install ships none of them, so the very first `Model(...)` raises
+    NO_SUCHFILE and the wake word silently never works — while `available()` cheerfully
+    reported "installed" because the *packages* imported.
+    """
+    if _models_present():
+        return True
+    try:
+        import openwakeword.utils
+
+        log.info("downloading wake-word models (about 8 MB, once)")
+        openwakeword.utils.download_models()
+    except Exception as exc:
+        log.warning("could not download the wake-word models: %s", exc)
+        return False
+    return _models_present()
+
+
+def custom_model_path(wake_word: str) -> Any:
+    from helios.config import data_dir
+
+    return data_dir() / "wake" / f"{wake_word}.onnx"
+
+
+def active_phrase(wake_word: str) -> str:
+    """The words a user must actually say for this to trigger."""
+    if custom_model_path(wake_word).exists():
+        return wake_word.replace("_", " ").title()
+    return FALLBACK_PHRASE
+
 
 def _load_model(wake_word: str) -> Any:
     """Falls back to a bundled model when no custom 'hey helios' model is trained yet."""
@@ -149,19 +230,22 @@ def _load_model(wake_word: str) -> Any:
 
     from openwakeword.model import Model
 
-    from helios.config import data_dir
+    ensure_models()
 
-    custom = data_dir() / "wake" / f"{wake_word}.onnx"
+    custom = custom_model_path(wake_word)
     if custom.exists():
         _model_cache = Model(wakeword_models=[str(custom)], inference_framework="onnx")
     else:
         log.warning(
-            "no custom model for '%s' at %s — using the bundled 'hey jarvis' model. "
-            "Train a 'hey helios' model with openWakeWord's notebook to replace it.",
+            "no custom model for '%s' at %s — listening for %r instead. Saying "
+            "'Hey Helios' will not trigger anything until a model is trained.",
             wake_word,
             custom,
+            FALLBACK_PHRASE,
         )
-        _model_cache = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+        _model_cache = Model(
+            wakeword_models=[FALLBACK_MODEL], inference_framework="onnx"
+        )
     return _model_cache
 
 
@@ -196,9 +280,82 @@ def to_wav(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
     return buffer.getvalue()
 
 
-def available() -> dict[str, Any]:
+# Below this, a recording is indistinguishable from a muted input. A live room mic
+# idles well above it even in silence; a muted one sits at single digits.
+SILENCE_RMS = 20.0
+
+
+def microphone_signal(seconds: float = 0.6) -> float | None:
+    """Root-mean-square level of the default input. None if it cannot be opened.
+
+    Worth the third of a second it costs: a muted microphone is invisible from every
+    other angle. openWakeWord runs happily on silence, scores nothing, and the status
+    goes on saying "listening" — which is exactly how a wake word that could never fire
+    looked perfectly healthy.
+    """
+    try:
+        import numpy as np
+        import sounddevice as sd
+    except ImportError:
+        return None
+    try:
+        recording = sd.rec(
+            int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="int16"
+        )
+        sd.wait()
+    except Exception as exc:
+        log.debug("could not sample the microphone: %s", exc)
+        return None
+    return float(np.sqrt(np.mean(recording.astype(np.float64) ** 2)))
+
+
+def microphone_state() -> dict[str, Any]:
+    level = microphone_signal()
+    if level is None:
+        return {"ok": False, "level": None, "reason": "no usable input device"}
+    if level < SILENCE_RMS:
+        return {
+            "ok": False,
+            "level": round(level, 1),
+            "reason": (
+                "the microphone is producing silence — it is muted or turned down. "
+                "Check the mic-mute key on your keyboard and the input level in "
+                "Windows sound settings. Nothing spoken can be heard until it is on."
+            ),
+        }
+    return {"ok": True, "level": round(level, 1), "reason": "microphone is picking up audio"}
+
+
+def available(wake_word: str = "hey_helios") -> dict[str, Any]:
+    """Whether the wake word can actually fire, and what to say to fire it.
+
+    "installed" used to mean only that the imports worked. With no model files on disk
+    that is a lie the user pays for in silence: the toggle looks healthy, the status
+    says ready, and nothing ever responds.
+    """
     try:
         _check_dependencies()
-        return {"ready": True, "reason": "installed"}
     except WakeWordUnavailable as exc:
         return {"ready": False, "reason": str(exc)}
+
+    if not _models_present() and not ensure_models():
+        return {
+            "ready": False,
+            "reason": "the wake-word models are not downloaded and could not be fetched",
+        }
+
+    custom = custom_model_path(wake_word)
+    phrase = active_phrase(wake_word)
+    if custom.exists():
+        return {"ready": True, "phrase": phrase, "reason": f"say '{phrase}'"}
+    return {
+        "ready": True,
+        "phrase": phrase,
+        "custom": False,
+        # The single most useful sentence this API can return, given the user has been
+        # saying the wrong words at their microphone.
+        "reason": (
+            f"say '{phrase}' — openWakeWord has no 'Hey Helios' model, so that phrase "
+            f"is what listens. Train one and drop it at {custom} to change it."
+        ),
+    }

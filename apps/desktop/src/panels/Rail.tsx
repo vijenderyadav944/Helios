@@ -10,6 +10,7 @@ interface Props {
   onOpenConnections: () => void;
   onOpenVoice: () => void;
   onOpenMemory: () => void;
+  onOpenWorkers: () => void;
 }
 
 export function Rail({
@@ -19,6 +20,7 @@ export function Rail({
   onOpenConnections,
   onOpenVoice,
   onOpenMemory,
+  onOpenWorkers,
 }: Props) {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const { snapshot, agents, connection } = helios;
@@ -67,6 +69,14 @@ export function Rail({
           <span className={`rail-count mono ${providers.length ? '' : 'rail-count-empty'}`}>
             {providers.length}
           </span>
+        </button>
+
+        <button
+          className="rail-btn"
+          onClick={onOpenWorkers}
+          title="Installed workers and what they may touch (Ctrl+Shift+W)"
+        >
+          <span className="label">Workers</span>
         </button>
 
         <button className="rail-btn" onClick={onOpenMemory} title="Memory (Ctrl+M)">

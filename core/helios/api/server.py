@@ -102,6 +102,12 @@ app.add_middleware(
 
 guarded = [Depends(require_token)]
 
+from helios.api.workforce_routes import router as workforce_router  # noqa: E402
+
+# Token-gated like everything else — installing a worker is at least as consequential
+# as anything else on this surface.
+app.include_router(workforce_router, dependencies=guarded)
+
 
 # ---- system ---------------------------------------------------------------
 

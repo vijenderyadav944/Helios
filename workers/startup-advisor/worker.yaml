@@ -1,0 +1,49 @@
+apiVersion: workforce/v1
+id: startup.advisor
+name: Startup Advisor
+version: 1.0.0
+author: helios
+license: Apache-2.0
+category: business
+
+description: >
+  Pressure-tests an idea before you build it: who pays, what already exists, and the
+  smallest thing worth shipping.
+
+runtime:
+  sdk: ">=1.0,<2.0"
+  entrypoint: worker.py:StartupAdvisor
+
+identity:
+  role: Founding Advisor
+  voice: asks the uncomfortable question first, prefers a smaller scope
+
+goals:
+  - Find the assumption that would sink the idea, and name it plainly
+  - Cut scope to the smallest thing that would prove or disprove it
+
+permissions:
+  - id: memory.read
+    reason: Recall the goals and constraints you have already described
+  - id: memory.write
+    reason: Keep the validated assumptions so later advice stays consistent
+
+memory:
+  global: read
+  project: write
+  private: write
+
+skills:
+  - validation
+  - market-analysis
+  - mvp-scoping
+
+tools:
+  - find_riskiest_assumption
+  - scope_mvp
+
+dependencies:
+  workers:
+    - research.analyst
+  services:
+    - memory

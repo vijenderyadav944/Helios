@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -32,6 +33,36 @@ CRITICAL_LEVEL = 4
 from helios.voice.wake import WakeWordListener, WakeWordUnavailable
 
 log = logging.getLogger(__name__)
+
+
+# Everything a wake phrase can be transcribed as, including what Whisper actually
+# hears: "jarvis", "hey jarvis", "hey, jarvis!", and the Helios variants for when a
+# custom model is trained. Matched only at the *start* of the transcript — "play the
+# Jarvis soundtrack" is a real request and must survive intact.
+_WAKE_PREFIX = re.compile(
+    r"^[\s,.!?-]*"
+    r"(?:hey|hi|hello|ok|okay|yo)?[\s,]*"
+    r"(?:jarvis|helios|hey\s*jarvis|hey\s*helios)"
+    r"[\s,.!?-]*",
+    re.I,
+)
+
+
+def strip_wake_phrase(transcript: str) -> str | None:
+    """The instruction that followed the wake word, or None if there wasn't one.
+
+    None and "" mean different things to the caller: None is "woken, nothing said
+    after", which should wait rather than guess; "" would be an empty transcript.
+    """
+    text = (transcript or "").strip()
+    if not text:
+        return None
+    stripped = _WAKE_PREFIX.sub("", text, count=1).strip()
+    if stripped == text:
+        # No wake word in it at all — push-to-talk, or the trigger fell outside the
+        # pre-roll. Take the whole thing as the command.
+        return text
+    return stripped or None
 
 
 @dataclass(slots=True)
@@ -91,6 +122,7 @@ class VoicePipeline:
                 engine=cfg.stt_provider,
                 model=cfg.stt_model,
                 device=cfg.stt_device,
+                language=cfg.stt_language,
             )
 
         result = await engine.execute(
@@ -307,7 +339,25 @@ class VoicePipeline:
     async def handle_utterance(self, audio: bytes) -> VoiceResult | None:
         """Wake-word path: transcribe and hand the text to the orchestrator."""
         result = await self.transcribe(audio)
-        if not result.transcript.strip():
+
+        # The capture starts a moment *before* the trigger, so that "Hey Jarvis, play
+        # something" arrives as one sentence. The cost is that the wake word is inside
+        # the transcript, and saying only the wake word leaves nothing else — which is
+        # how "Hey Jarvis" with no follow-up became a command and Helios went off and
+        # searched Spotify for "Jarvis".
+        command = strip_wake_phrase(result.transcript)
+        if not command:
+            await bus.publish(
+                "voice.awaiting",
+                {"heard": result.transcript.strip(), "wakeWord": self.settings.voice.wake_word},
+                source="voice",
+                correlation_id=result.correlation_id,
+            )
+            log.info("woken by %r with no command after it — waiting", result.transcript.strip())
+            return None
+
+        result.transcript = command
+        if not command.strip():
             await bus.publish("voice.empty", {}, source="voice")
             return None
         self._voice_turns.add(result.correlation_id)
@@ -327,18 +377,28 @@ class VoicePipeline:
         cfg = self.settings.voice
         from helios.voice import wake
 
+        wake_state = wake.available(cfg.wake_word)
         return {
             "enabled": cfg.enabled,
             "listening": self.listening,
             "wakeWordEnabled": cfg.wake_word_enabled,
             "wakeWord": cfg.wake_word,
+            # What the user must actually say. Showing the configured name alone is how
+            # someone ends up repeating "Hey Helios" at a listener trained on
+            # "Hey Jarvis" and concluding the feature is broken.
+            "wakePhrase": wake_state.get("phrase"),
+            "wakeReady": wake_state.get("ready", False),
+            "wakeReason": wake_state.get("reason", ""),
+            # A muted microphone defeats the wake word, push-to-talk and everything
+            # else at once, and is invisible from any other reading.
+            "microphone": wake.microphone_state(),
             "pushToTalk": cfg.push_to_talk,
             "stt": {"provider": cfg.stt_provider, "model": cfg.stt_model},
             "tts": {"provider": cfg.tts_provider, "voice": cfg.tts_voice, "speed": cfg.tts_speed},
             "engines": {
                 "stt": stt.available(),
                 "tts": tts.available(),
-                "wake": wake.available(),
+                "wake": wake_state,
             },
         }
 

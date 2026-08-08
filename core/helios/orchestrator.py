@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from typing import Any
@@ -173,7 +174,11 @@ class Orchestrator:
         context = _context_block(self.agents) + recalled
         system = SYSTEM_PROMPT + context
 
-        planned = await self._try_plan(text, context, correlation_id)
+        # "Yes." on its own is not a goal. Spelling out what it is agreeing to is what
+        # breaks the ask-agree-forget-ask loop.
+        goal = _resolve_followup(text, self.history)
+
+        planned = await self._try_plan(goal, context, correlation_id)
         if planned is not None:
             return await self._finish(text, planned, correlation_id, speak)
 
@@ -364,6 +369,57 @@ def _presentable(reply: str) -> str:
         log.warning("stripped prompt scaffolding from a reply at offset %d", cut)
     text = text[:cut].strip()
     return text or NOTHING_TO_SAY
+
+
+# Answers that carry no meaning without the question they answer.
+_AGREEMENT = re.compile(
+    r"^\s*(?:yes|yeah|yep|yup|yup|sure|ok|okay|k|fine|go\s+ahead|do\s+it|please\s+do|"
+    r"go\s+on|carry\s+on|proceed|confirm(?:ed)?|correct|right|exactly|affirmative|"
+    r"haan|han|ji|theek\s+hai|bilkul)\b[\s.!,]*$",
+    re.I,
+)
+_CHOICE = re.compile(
+    r"^\s*(?:the\s+|play\s+the\s+|play\s+)?"
+    r"(?:first|second|third|fourth|fifth|sixth|last|next|top|"
+    r"1st|2nd|3rd|4th|5th|[1-9])"
+    r"(?:\s+one|\s+song|\s+result|\s+video)?\b[\s.!,]*$",
+    re.I,
+)
+
+
+def _resolve_followup(text: str, history: list[Message]) -> str:
+    """Make a one-word answer carry the question it is answering.
+
+    Observed, verbatim and twice over: Helios asked "The first song appears to be
+    'Bairan'. Would you like me to play this song?", the user said "Yes.", and the next
+    turn replied "I'm not sure which specific song you'd like me to play" — then asked
+    the identical question again. The transcript was in the prompt the whole time; the
+    model simply did not join the two, and no amount of asking it to will guarantee
+    that it does. Restating the question inside the goal removes the need to join
+    anything.
+
+    The user's own words are what get recorded and shown; only the planner's goal is
+    expanded.
+    """
+    stripped = text.strip()
+    if not (_AGREEMENT.match(stripped) or _CHOICE.match(stripped)):
+        return text
+
+    # The most recent thing Helios asked, skipping this turn's own user message.
+    for message in reversed(history[:-1]):
+        if message.role != "assistant":
+            continue
+        asked = message.content.strip()
+        if "?" not in asked:
+            break  # the last thing it said was not a question; nothing to attach to
+        question = asked[: asked.rindex("?") + 1]
+        return (
+            f'{stripped}\n\nThat is the user answering your previous message, which '
+            f'was:\n"{question[-400:]}"\n\nAct on it now — do the thing you offered to '
+            f"do. Do not ask the same question again, and do not say you are unsure "
+            f"which item was meant: the answer above settles it."
+        )
+    return text
 
 
 def _places() -> str:

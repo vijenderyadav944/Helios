@@ -23,7 +23,9 @@ Owner: Vijender. Repo: `C:\Users\vijen\Desktop\Helios`. Licence Apache 2.0.
 | HUD | Vite + React + TypeScript + react-three-fiber (`localhost:5173`) |
 | Runtime data | `%LOCALAPPDATA%\Helios` — settings.json, token, audit.jsonl, memory.db |
 | Memory vault | `~\Documents\Helios Vault\Helios\` (markdown, Obsidian-compatible) |
-| Tests | 346 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
+| Tests | 558 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
+| Start | `Helios.bat`, or `cd core && .venv\Scripts\helios up` / `helios down` |
+| Workers | `workers/` (source), `helios worker new\|install\|list`, HUD `#workers` |
 
 Start it:
 
@@ -268,6 +270,96 @@ consecutive barren round stops the task.
 `WebSocketDisconnect`, when the socket closes between `queue.get()` and the send — so
 every HUD refresh logged an ERROR traceback, which is how the genuinely broken things
 get buried.
+
+**"Yes." is not a goal.** Helios asked "the first song appears to be 'Bairan' — would
+you like me to play it?", the user said "Yes.", and the next turn answered "I'm not
+sure which specific song you'd like me to play" — then asked the identical question
+again. The transcript was in the prompt the whole time; the model just did not join the
+answer to its own question, and instructing it to is not a guarantee.
+`_resolve_followup` in the orchestrator detects a bare agreement ("yes", "go ahead",
+"haan") or a bare choice ("first one", "the top result") and restates the question
+inside the goal, so there is nothing left to join. The user's own words are still what
+gets recorded and displayed; only the planner's goal is expanded. A question asked
+through `ask_user` never had this problem — the prompt now says so, because a question
+in prose leaves the reply nothing to attach to.
+
+**It will deny having abilities it has.** "I don't currently have access to see what's
+on your screen" — said while holding `describe_screen`, `find_elements` and a click
+tool, and immediately after having used them. Denials like this cost the user a whole
+turn correcting it. The prompt now names the specific sentence as always wrong and says
+the remedy is to call the tool, not to apologise.
+
+**Opening is not playing, and a keypress is not an outcome.** Clicking a playlist in
+Spotify navigates to it and stops there, silently. `control_media` compounded this by
+reporting success purely from having sent a key, so Helios said "I played Trending Now
+India" three times running while the user sat in silence. It now reads the player's own
+window title before and after and returns `playing` and `nowPlaying` — Spotify sits at
+"Spotify Premium" until something starts, then becomes "Paresh Pahuja - Dooron Dooron",
+which is the cheapest honest answer to "did that work?" and needs no extra permission.
+Detection is `now_playing()` in `skills/input.py`, ctypes rather than pywin32 because
+user32 is already a dependency and this is not worth a new package.
+
+**A turn that ran nothing must not report old work.** With the repeat guard dropping
+every proposal, `report()` still summarised the steps from *earlier* rounds, so three
+successive attempts produced the same "I played Trending Now India" word for word.
+`pursue` now checks whether anything actually completed this turn and says so plainly
+instead.
+
+**There is no "Hey Helios" model, and three surfaces hid it.** Reported as "the hey
+helios call does not wake up helios even when it is set to on". All of this was true at
+once: the openWakeWord model files were never downloaded, so `Model(...)` raised
+NO_SUCHFILE and the listener died on start; `available()` returned
+`{"ready": True, "reason": "installed"}` because the *packages* imported; and the status
+reported the wake word as `hey_helios` when openWakeWord ships only alexa, hey_jarvis,
+hey_mycroft and hey_rhasspy — so the listener was matching **"Hey Jarvis"**, mentioned
+only in a log line nobody reads. The user was saying the wrong phrase at a listener
+that was not running, and every surface said it was fine.
+
+`ensure_models()` fetches the weights on first use, `available()` verifies a model can
+actually load rather than that an import worked, and the status now carries
+`wakePhrase` — the words that genuinely trigger it. Saying "Hey Helios" needs a trained
+model dropped at `%LOCALAPPDATA%\Helios\wake\hey_helios.onnx`; openWakeWord's training
+notebook produces one, and nothing at runtime can substitute for it.
+
+**Workforce: expertise ships as packages, not as commits.** `core/helios/workforce/` and
+the `helios_worker` SDK. A worker declares its permissions with a *reason each*, and the
+loader refuses a package whose tools need more than the manifest admits — the user
+approves the manifest, so anything beyond it is access never agreed to. Full design in
+[WORKFORCE.md](WORKFORCE.md).
+
+Three properties hold the whole thing up, and none of them are advisory:
+1. `effective = manifest ∩ user grant ∩ policy`, computed before the worker exists.
+   Ungranted tools are withheld from the model rather than offered and refused — a model
+   handed a tool it cannot use keeps reaching for it.
+2. **Trust is provenance, not inspection.** Packages under the repo's own `workers/`
+   run in-process; everything else runs in a subprocess. `InstalledWorkers.runner()` is
+   what callers should use, so the safe path is the default rather than an opt-in.
+3. The sandboxed child holds **no permissions and makes no decisions**. Every `ctx` call
+   is a message to the parent. A compromised child can ask for anything and get nothing
+   it was not granted, and its environment has every key stripped.
+
+**A "learning" system built on prose learns nothing, then defends it.** `ctx.learn()`
+takes a structured triple — subject, was, should_be — and refuses free-form feedback.
+This is the Jarvis incident generalised: a conversational reply written into memory got
+recalled, repeated and rewritten, and survived a daemon restart, an index rebuild and a
+vault scrub because every turn re-recorded it. Corrections beat the model, keep the
+wrong answer so the worker can explain itself, and live in private scope so one worker
+cannot rewrite another's behaviour.
+
+**Batch files need CRLF.** Written with LF, `Helios.bat` printed `'M' is not recognized`
+— cmd was misparsing `REM`. It worked anyway, which is worse than failing.
+
+**`helios down` once killed the terminal that ran it.** It matched substrings anywhere
+in a command line, and the repo path contains both "helios" and "desktop". It now
+matches on argument *shape*, only touches python/node/helios processes, and protects
+itself and its parents. A stop command that takes your shell is worse than one that
+misses something.
+
+**In the DOM is not on screen.** The Workers panel used a `.sheet` class that does not
+exist in the HUD's stylesheet, so it rendered `position: static` at the bottom of the
+document — present, correct, invisible. Querying for the element found it and told me it
+was fine. `getBoundingClientRect()` against the viewport is what answers "can the user
+see this".
 
 **Correlation ids are load-bearing.** `plan.approval` published without one meant the
 Voice agent could not tell the turn began by speaking, so it stayed silent and the plan

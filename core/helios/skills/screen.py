@@ -320,6 +320,60 @@ def _activate(root: Any) -> bool:
 
 
 @skill(
+    name="focus_window",
+    capability="input.navigate",
+    description=(
+        "Bring a window to the front by its title — a browser, a player, any app "
+        "already running behind something else. Use this when the user refers to "
+        "something 'in the background' or asks you to switch to an app that is open. "
+        "Matching is on part of the title, so 'brave' or 'youtube' is enough."
+    ),
+    parameters={
+        "title": {
+            "type": "string",
+            "description": "Part of the window's title, case-insensitive",
+        }
+    },
+    required=("title",),
+    summarise=lambda a: f"Bring '{a.get('title')}' to the front",
+)
+async def focus_window(title: str) -> dict[str, Any]:
+    """Raise a window. There was no way to do this at all, so "open the browser that is
+    running in the background" had no tool behind it and simply failed."""
+    needle = (title or "").strip().lower()
+    if not needle:
+        raise SkillError("no window title given")
+
+    auto = _uia()
+
+    def _run() -> dict[str, Any]:
+        with auto.UIAutomationInitializerInThread(debug=False):
+            candidates = []
+            for root in _roots(auto, None):
+                name = _title(root)
+                if name and needle in name.lower():
+                    candidates.append((root, name))
+
+            if not candidates:
+                open_titles = [t for t in (_title(r) for r in _roots(auto, None)) if t]
+                raise SkillError(
+                    f"no open window matches '{title}'. Open windows: "
+                    + (", ".join(open_titles[:8]) or "none readable")
+                )
+
+            root, name = candidates[0]
+            raised = _activate(root)
+            if not raised:
+                raise SkillError(
+                    f"found '{name}' but Windows refused to bring it forward — it may "
+                    f"be minimised to the tray or owned by another desktop"
+                )
+            return {"focused": name, "matched": len(candidates)}
+
+    return await asyncio.to_thread(_run)
+
+
+@skill(
     name="find_elements",
     capability="screen.inspect",
     description=(

@@ -25,6 +25,14 @@ app.add_typer(audit_app, name="audit")
 app.add_typer(memory_app, name="memory")
 app.add_typer(devices_app, name="devices")
 
+from helios.launcher import down as _down  # noqa: E402
+from helios.launcher import up as _up  # noqa: E402
+from helios.workforce.cli import worker_app  # noqa: E402  (typer apps register on import)
+
+app.add_typer(worker_app, name="worker")
+app.command("up")(_up)
+app.command("down")(_down)
+
 console = Console()
 
 TIER_LABEL = {0: "[green]on-device[/]", 1: "[yellow]self-hosted[/]", 2: "[red]cloud[/]"}

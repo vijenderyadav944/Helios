@@ -1,0 +1,469 @@
+/* Workers sheet — the capability ledger is the point, so it gets the visual weight
+   and the enable/disable control stays quiet beside it. */
+
+/* Its own scrim and positioning, rather than borrowing a shared wrapper class.
+   The first version used `.sheet`, which does not exist in this stylesheet — so the
+   panel rendered `position: static` at the bottom of the document, below the fold.
+   It was in the DOM and correct, and completely invisible. */
+.market-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 5, 3, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.market {
+  width: min(780px, 100%);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  background: var(--panel, #1e1410);
+  border: 1px solid var(--line, #3d2a1e);
+  border-radius: 4px;
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+
+.market-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.market-head h2 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: -0.01em;
+}
+
+.market-stand {
+  margin: 6px 0 0;
+  color: var(--text-dim, #9c866e);
+  font-size: 14px;
+  max-width: 52ch;
+}
+
+.market-close {
+  background: none;
+  border: 1px solid var(--line, #3d2a1e);
+  color: var(--text-dim, #9c866e);
+  border-radius: 2px;
+  width: 30px;
+  height: 30px;
+  cursor: pointer;
+  flex: none;
+}
+.market-close:hover {
+  color: var(--photosphere, #f5c542);
+  border-color: var(--photosphere, #f5c542);
+}
+
+/* ---- tabs, filters ---------------------------------------------------- */
+
+.market-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line, #3d2a1e);
+}
+.market-tab {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-dim, #9c866e);
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.market-tab .mono {
+  font-size: 11px;
+  opacity: 0.7;
+  margin-left: 5px;
+}
+.market-tab:hover {
+  color: var(--corona, #f0e2cc);
+}
+.market-tab.is-on {
+  color: var(--photosphere, #f5c542);
+  border-bottom-color: var(--photosphere, #f5c542);
+}
+.market-tab:focus-visible {
+  outline: 2px solid var(--photosphere, #f5c542);
+  outline-offset: -2px;
+}
+
+.market-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.market-cats {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.market-cat {
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  padding: 4px 9px;
+  border: 1px solid var(--line, #3d2a1e);
+  border-radius: 2px;
+  background: none;
+  color: var(--text-dim, #9c866e);
+  cursor: pointer;
+}
+.market-cat:hover {
+  border-color: var(--photosphere, #f5c542);
+  color: var(--corona, #f0e2cc);
+}
+.market-cat.is-on {
+  background: var(--photosphere, #f5c542);
+  border-color: var(--photosphere, #f5c542);
+  color: #150d08;
+  font-weight: 600;
+}
+
+.market-body {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.market-role {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--photosphere, #f5c542);
+  margin-bottom: 3px;
+}
+
+.market-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--chromosphere, #e8603c);
+  border-radius: 2px;
+  color: var(--chromosphere, #e8603c);
+  font-size: 13px;
+}
+
+.market-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.market-remove {
+  background: none;
+  border: 1px solid transparent;
+  color: var(--text-dim, #9c866e);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 14px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.market-remove:hover:not(:disabled) {
+  color: var(--chromosphere, #e8603c);
+  border-color: var(--chromosphere, #e8603c);
+}
+
+/* Permission levels. Colour carries the same meaning as everywhere else in Helios:
+   warm for routine, red for the things you cannot take back. */
+.grant.lvl0,
+.grant.lvl1 {
+  background: color-mix(in srgb, var(--photosphere, #f5c542) 15%, transparent);
+  color: var(--photosphere, #f5c542);
+}
+.grant.lvl2 {
+  background: color-mix(in srgb, var(--chromosphere, #e8603c) 18%, transparent);
+  color: var(--chromosphere, #e8603c);
+}
+.grant.lvl3,
+.grant.lvl4 {
+  background: var(--chromosphere, #e8603c);
+  color: #150d08;
+  font-weight: 600;
+}
+
+/* ---- the review ------------------------------------------------------- */
+
+.review-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8, 5, 3, 0.8);
+}
+.review {
+  width: min(560px, 100%);
+  max-height: 80vh;
+  overflow-y: auto;
+  background: var(--panel, #1e1410);
+  border: 1px solid var(--line, #3d2a1e);
+  border-radius: 4px;
+  padding: 24px;
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.8);
+}
+.review h3 {
+  margin: 0;
+  font-size: 20px;
+}
+.review h3 .mono {
+  font-size: 12px;
+  color: var(--text-dim, #9c866e);
+  font-weight: 400;
+}
+.review-stand {
+  color: var(--text-dim, #9c866e);
+  font-size: 14px;
+  margin: 8px 0 20px;
+}
+.review-head {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-dim, #9c866e);
+  margin-bottom: 8px;
+}
+.review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.review-item label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 10px;
+  border: 1px solid var(--line, #3d2a1e);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.review-item label:hover {
+  border-color: var(--photosphere, #f5c542);
+}
+.review-item input {
+  margin-top: 3px;
+  accent-color: var(--photosphere, #f5c542);
+}
+.review-cap {
+  display: block;
+  font-size: 12.5px;
+  margin: 5px 0 3px;
+}
+.review-why {
+  display: block;
+  font-size: 13px;
+  color: var(--text-dim, #9c866e);
+}
+.review-scope {
+  display: block;
+  font-size: 11px;
+  color: var(--photosphere, #f5c542);
+  margin-top: 3px;
+}
+.review-none,
+.review-partial {
+  font-size: 13px;
+  color: var(--text-dim, #9c866e);
+  border-left: 2px solid var(--photosphere, #f5c542);
+  padding-left: 10px;
+  margin: 14px 0 0;
+}
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+.review-cancel,
+.review-go {
+  font: inherit;
+  font-size: 13.5px;
+  padding: 9px 16px;
+  border-radius: 2px;
+  cursor: pointer;
+  border: 1px solid var(--line, #3d2a1e);
+  background: none;
+  color: inherit;
+}
+.review-go {
+  background: var(--photosphere, #f5c542);
+  border-color: var(--photosphere, #f5c542);
+  color: #150d08;
+  font-weight: 600;
+}
+.review-go:disabled,
+.review-cancel:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.review-cancel:hover:not(:disabled) {
+  border-color: var(--corona, #f0e2cc);
+}
+
+.market-search {
+  background: var(--panel, #1e1410);
+  border: 1px solid var(--line, #3d2a1e);
+  border-radius: 2px;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 12px;
+}
+.market-search:focus-visible {
+  outline: 2px solid var(--photosphere, #f5c542);
+  outline-offset: 1px;
+}
+
+.market-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
+  background: var(--line, #3d2a1e);
+  border: 1px solid var(--line, #3d2a1e);
+  border-radius: 3px;
+  overflow-y: auto;
+}
+
+.market-row {
+  background: var(--panel, #1e1410);
+  padding: 16px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 16px;
+  align-items: start;
+}
+.market-row.is-off {
+  opacity: 0.55;
+}
+
+.market-name {
+  font-size: 17px;
+  font-weight: 650;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.market-ver {
+  font-size: 11px;
+  color: var(--text-dim, #9c866e);
+  font-weight: 400;
+}
+.market-off {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--chromosphere, #e8603c);
+}
+
+.market-id {
+  font-size: 11.5px;
+  color: var(--text-dim, #9c866e);
+  margin-top: 2px;
+}
+
+.market-desc {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--text-dim, #9c866e);
+  max-width: 58ch;
+}
+
+.market-ledger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.grant {
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--photosphere, #f5c542) 15%, transparent);
+  color: var(--photosphere, #f5c542);
+}
+
+/* Asked for and refused. Struck through, because the worker will behave as though it
+   does not have it — which it does not. */
+.grant.is-withheld {
+  background: none;
+  border: 1px dashed var(--line, #3d2a1e);
+  color: var(--text-dim, #9c866e);
+  text-decoration: line-through;
+}
+
+.grant.is-none {
+  background: none;
+  color: var(--text-dim, #9c866e);
+  font-style: italic;
+}
+
+.market-toggle {
+  background: none;
+  border: 1px solid var(--line, #3d2a1e);
+  color: inherit;
+  border-radius: 2px;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  min-width: 88px;
+}
+.market-toggle:hover:not(:disabled) {
+  border-color: var(--photosphere, #f5c542);
+  color: var(--photosphere, #f5c542);
+}
+.market-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.market-toggle:focus-visible {
+  outline: 2px solid var(--photosphere, #f5c542);
+  outline-offset: 2px;
+}
+
+.market-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--text-dim, #9c866e);
+  border: 1px dashed var(--line, #3d2a1e);
+  border-radius: 3px;
+  line-height: 2;
+}
+
+.market-foot {
+  font-size: 11.5px;
+  color: var(--text-dim, #9c866e);
+  border-top: 1px solid var(--line, #3d2a1e);
+  padding-top: 12px;
+}
+.market-foot b {
+  color: var(--corona, #f0e2cc);
+  font-weight: 600;
+}
+
+@media (max-width: 620px) {
+  .market-row {
+    grid-template-columns: 1fr;
+  }
+  .market-toggle {
+    width: 100%;
+  }
+}

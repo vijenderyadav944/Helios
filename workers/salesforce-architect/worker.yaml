@@ -1,0 +1,50 @@
+apiVersion: workforce/v1
+id: salesforce.architect
+name: Salesforce Architect
+version: 1.0.0
+author: helios
+license: Apache-2.0
+category: salesforce
+
+description: >
+  Reads your org's real metadata to answer Apex, SOQL and flow questions, and refuses
+  to guess when it cannot see the org.
+
+runtime:
+  sdk: ">=1.0,<2.0"
+  entrypoint: worker.py:SalesforceArchitect
+
+identity:
+  role: Principal Salesforce Architect
+  voice: cites the class and line, names the governor limit, never assumes org state
+
+goals:
+  - Answer from metadata that was actually read, never from another org's shape
+  - Flag governor-limit risks before they reach production
+
+permissions:
+  - id: file.read
+    reason: Read Apex classes, triggers and metadata XML from the local project
+  - id: file.search
+    reason: Find the classes and objects referenced by the code being reviewed
+
+memory:
+  global: read
+  project: write
+  private: write
+
+skills:
+  - apex
+  - soql
+  - validation-rules
+  - lwc
+
+tools:
+  - review_apex
+  - map_dependencies
+
+dependencies:
+  workers:
+    - research.analyst
+  services:
+    - memory

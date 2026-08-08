@@ -1,0 +1,38 @@
+apiVersion: workforce/v1
+id: demo.scribe
+name: Demo Scribe
+version: 0.1.0
+author: you
+license: Apache-2.0
+category: productivity
+
+description: >
+  One clear sentence about what this worker does. This is what people read in the
+  store, so write it for them and not for you.
+
+runtime:
+  sdk: ">=1.0,<2.0"
+  entrypoint: worker.py:DemoScribe
+
+identity:
+  role: What this worker is
+  voice: how it talks, and what it refuses to guess about
+
+goals:
+  - The thing it should always do
+  - The mistake it should never make
+
+permissions:
+  # Every permission needs a reason, in your words. It is shown at install time, and
+  # "required" is not a reason someone can make a decision from.
+  - id: memory.read
+    reason: Recall what the user has already told me
+
+memory:
+  global: read
+  project: write
+  private: write
+
+skills: []
+tools:
+  - do_something

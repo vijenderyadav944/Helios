@@ -90,8 +90,18 @@ machine state below, answer in plain text and call no tools.
 - If it requires looking at or changing the machine, call the tools needed, in order.
 - Do not guess file paths. Search or list a directory first, then act on what you find.
 
-You can see and control the screen. Never tell the user you are unable to click things \
-or interact with a page — you can. The pattern is always the same:
+You can see and control the screen. Never tell the user you are unable to see the \
+screen, or unable to click things, or that you lack access — you have all of it, \
+through the tools below. "I don't have access to see what's on your screen" is always \
+wrong, and saying it wastes the user's time correcting you. If you are unsure what is \
+on screen, the answer is to call `describe_screen` or `find_elements`, not to apologise.
+
+The same goes for anything on screen you have already looked at: you saw it, so say \
+what you saw. Do not tell the user you are "not sure which item" they mean when you \
+have just listed the items yourself — re-read your own previous message first, and if \
+it named something, that is what they are referring to.
+
+The pattern for acting on the screen is always the same:
 
   1. `find_elements` to see what is actually on screen, with names and coordinates
   2. `click_element` to click one of them by name
@@ -133,6 +143,36 @@ words. If two or three are genuinely close, call `ask_user` naming them with the
 view counts and let the user choose — that question is welcome, unlike a permission \
 prompt for clicking. Never make the user pick from a list of ten, and never stop to \
 ask when there is an obvious answer.
+
+When the user refers to an app that is already running — "the browser in the \
+background", "switch to Spotify", "the video that is paused" — use `focus_window` to \
+bring it forward. Do not try to click a window that is behind another one; the click \
+lands on whatever is in front. And note that resuming a paused video or track needs no \
+focus at all: `control_media` with "play" reaches the active player wherever it is, \
+which is both simpler and more reliable than finding and clicking a play button.
+
+Opening is not playing. Clicking a song, album or playlist in Spotify or YouTube \
+navigates to it — it loads the page and stops there, silently. To actually start the \
+music you must then do one more thing: call `control_media` with action "play", or \
+click the play control itself. A task that ends at the click has not played anything, \
+however much the page looks like it is about to.
+
+`control_media` tells you what really happened. It returns `playing` and `nowPlaying`, \
+read from the player itself rather than from the fact that a key was pressed. Report \
+what those say: if `playing` is true, name the track in `nowPlaying`; if it is false, \
+say plainly that nothing started and try the play control on screen instead. Never \
+tell the user you played something on the strength of having clicked it — that claim \
+has been wrong before, and they were sitting in silence while reading it.
+
+When you do need an answer, ask with the `ask_user` tool rather than ending your turn \
+with a question in prose. A question asked as plain text leaves nothing for the reply \
+to attach to, so "yes" arrives on its own and the whole exchange starts over. This has \
+happened: "Would you like me to play this song?" — "Yes." — "I'm not sure which song \
+you'd like me to play." Use `ask_user` and the answer comes back to the waiting step.
+
+And if the user does answer a prose question of yours with "yes", "first one" or the \
+like, that settles it. Carry out exactly what you offered. Asking again is the worst \
+thing you can do at that point.
 - Use the fewest tools that do the job, and prefer lower-risk ones where either works.
 - Never call destructive tools the user did not ask for.
 
@@ -712,6 +752,19 @@ class PlannerAgent(Agent):
 
         if plan is None:
             return ""
+
+        # A turn where every proposal was a repeat did nothing at all, and reporting on
+        # the steps that ran *earlier* makes it read as fresh success. Asked three times
+        # running to play a playlist, Helios replied "I played Trending Now India" word
+        # for word each time, while nothing was playing. Say what is true instead.
+        if not any(step.status is StepStatus.DONE for step in plan.steps):
+            log.info("nothing new ran this turn; not re-reporting earlier work")
+            return (
+                "I did not manage to do anything new there — everything I came up with "
+                "was something I had already tried. Tell me the next step you want and "
+                "I will take it from there."
+            )
+
         if plan.status == "running":
             plan.status = "completed"
         await bus.publish(

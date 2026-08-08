@@ -249,6 +249,9 @@ def _blend(colour: str, toward: str, amount: float) -> str:
 TOPIC_STATE: dict[str, str] = {
     "voice.capture.started": "listening",
     "voice.wake": "listening",
+    # Woken, but nothing was said after the wake word. Staying on "listening" is the
+    # honest signal: Helios is up and waiting, rather than having quietly given up.
+    "voice.awaiting": "listening",
     "voice.capture.stopped": "thinking",
     "voice.transcript": "thinking",
     "model.routed": "thinking",

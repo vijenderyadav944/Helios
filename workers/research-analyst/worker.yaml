@@ -1,0 +1,59 @@
+apiVersion: workforce/v1
+id: research.analyst
+name: Research Analyst
+version: 1.0.0
+author: helios
+license: Apache-2.0
+category: research
+
+description: >
+  Gathers sources, checks them against each other, and writes up findings with every
+  claim traceable to where it came from.
+
+runtime:
+  sdk: ">=1.0,<2.0"
+  entrypoint: worker.py:ResearchAnalyst
+
+identity:
+  role: Desk Researcher
+  voice: cites sources, separates what was found from what was inferred
+
+goals:
+  - Answer from sources that were actually read, never from recollection
+  - Say plainly when the sources disagree, rather than picking one silently
+
+permissions:
+  - id: browser.navigate
+    reason: Open and read the pages it cites in its findings
+  - id: memory.write
+    reason: Keep findings so a follow-up question does not repeat the same research
+
+memory:
+  global: read
+  project: write
+  private: write
+
+models:
+  reasoning:
+    min_context: 16000
+
+skills:
+  - web-research
+  - source-validation
+  - synthesis
+
+tools:
+  - research_topic
+  - check_source
+
+dependencies:
+  services:
+    - browser
+    - memory
+
+workflows:
+  - id: competitive-scan
+    trigger: manual
+    steps:
+      - research_topic
+      - check_source

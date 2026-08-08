@@ -65,11 +65,20 @@ class VoiceConfig(BaseModel):
     enabled: bool = True
     wake_word_enabled: bool = False  # opt-in: always-on mic is a real privacy decision
     wake_word: str = "hey_helios"
-    wake_threshold: float = 0.6
+    # Measured against real speech on a real microphone: a clear "Hey Jarvis" scored
+    # 0.18, 0.39 and 0.63 on three consecutive tries. At 0.6 that is one hit in three,
+    # which reads as "the wake word does not work". The model peaks at 0.998 on clean
+    # audio, so the gap is accent and room, not the phrase being wrong.
+    wake_threshold: float = 0.35
 
     stt_provider: str = "faster_whisper"
     stt_model: str = "base.en"
     stt_device: str = "auto"  # auto | cpu | cuda
+    # Whisper auto-detects language from the clip, and a two-second command gives it
+    # almost nothing to go on — an English "Hey Jarvis" came back detected as Italian
+    # at 0.18 confidence, and the transcript with it. Pinning the language removes a
+    # guess that was never going to be reliable. Set to null to auto-detect again.
+    stt_language: str | None = "en"
 
     # Windows Speech is the default because it is the one engine guaranteed to exist
     # on a fresh install — Helios can talk before you have downloaded anything. Piper

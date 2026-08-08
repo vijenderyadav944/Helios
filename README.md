@@ -16,6 +16,66 @@ machine it is running on.*
 
 ---
 
+## Start it
+
+Double-click **`Helios.bat`**, or:
+
+```bash
+cd core
+.venv\Scripts\helios up      # daemon + HUD + browser
+.venv\Scripts\helios down    # stop all three
+```
+
+`up` waits until each service genuinely answers before opening the browser, and is safe
+to run twice — it starts only what is not already running.
+
+---
+
+## Helios Workforce — installable AI workers
+
+Expertise arrives as a **package**, not as a change to this codebase. That is the whole
+point: a new capability is a folder someone installs, not a pull request.
+
+```bash
+.venv\Scripts\helios worker new my.worker      # scaffold worker.yaml + worker.py + a test
+.venv\Scripts\helios worker publish workers\my-worker   # validate as a registry would
+.venv\Scripts\helios worker install workers\my-worker   # review permissions, then install
+.venv\Scripts\helios worker list
+```
+
+Or browse and install from the HUD: the **Workers** button, `Ctrl+Shift+W`, or
+`localhost:5173/#workers`. Available and Installed tabs, search, categories, and an
+install dialog that shows every capability with the author's own reason and a tick-box
+each — a partial grant is a first-class option.
+
+A worker is a manifest, a prompt, tools, and declared permissions:
+
+```yaml
+id: research.analyst
+runtime: { entrypoint: worker.py:ResearchAnalyst }
+permissions:
+  - id: browser.navigate
+    reason: Open and read the pages it cites in its findings   # shown at install time
+memory: { global: read, project: write, private: write }
+```
+
+Five ship with Helios: Research Analyst, Salesforce Architect, Startup Advisor,
+Freelancer Hunter, Personal CFO.
+
+**Workers get better without being republished.** Correct one — "Zomato is groceries,
+not dining" — and the correction is stored as a structured triple in that worker's
+private memory and applied from then on. Prose is deliberately refused: free-form
+feedback written into memory gets recalled, repeated and rewritten until a passing
+remark becomes a fact the worker defends.
+
+**Anything Helios did not ship runs in a subprocess.** The child process holds no
+permissions and makes no decisions — every `ctx` call is a message to the parent, which
+checks the grant and runs it. A worker that subverts the child entirely can still only
+*ask*. It also gets an environment with every API key stripped, because it never calls
+a model itself. See [docs/WORKFORCE.md](docs/WORKFORCE.md).
+
+---
+
 ## Status
 
 **All 14 agents run.** Helios does real work on your machine — it is not a chat window.

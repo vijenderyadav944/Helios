@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -200,6 +201,18 @@ class MemoryAgent(Agent):
         if not self.settings.memory.remember_conversations:
             return
 
+        # Only things that were *done* belong here. This note is read back into the
+        # next prompt to resolve "it" and "that", so anything written to it is treated
+        # as established fact on every later turn — including a hallucination. That is
+        # not hypothetical: a mis-transcribed wake word produced "I searched Spotify
+        # for Jarvis", the claim was recorded here, recalled, repeated, and recorded
+        # again, and it survived a daemon restart, an index rebuild and a vault scrub
+        # because each turn wrote it back. Chat has no actions to refer to, so it has
+        # no business in the working context.
+        if not _describes_work(outcome):
+            log.debug("not recording conversational reply as working state")
+            return
+
         entry = (
             f"**{time.strftime('%H:%M')}** — {goal.strip()}\n\n"
             f"{outcome.strip()[:600]}"
@@ -279,6 +292,30 @@ class MemoryAgent(Agent):
         except Exception:
             base["memory"] = {"error": "index unavailable"}
         return base
+
+
+# Past-tense reports of something that happened on the machine. A reply that contains
+# none of these is conversation, and conversation is already in the transcript.
+_DID_SOMETHING = re.compile(
+    r"\b(?:opened|launched|started|played|paused|stopped|closed|searched for|clicked|"
+    r"typed|scrolled|created|wrote|saved|moved|renamed|deleted|installed|ran|executed|"
+    r"read|listed|found|checked|set|copied|downloaded|sent|switched|"
+    r"now playing|currently playing)\b",
+    re.I,
+)
+# Even then, a bare refusal or an offer is not work.
+_ONLY_TALK = re.compile(
+    r"^\s*(?:i(?:'m| am)\s|hello|hi\b|hey\b|sure\b|of course|thank|you're welcome|"
+    r"i can help|i'd be happy|what would you like|how can i)",
+    re.I,
+)
+
+
+def _describes_work(outcome: str) -> bool:
+    text = (outcome or "").strip()
+    if not text or _ONLY_TALK.match(text):
+        return False
+    return bool(_DID_SOMETHING.search(text))
 
 
 def _id_of(title: str, note_type: NoteType, vault: Vault) -> str:

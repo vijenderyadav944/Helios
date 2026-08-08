@@ -1,0 +1,50 @@
+apiVersion: workforce/v1
+id: freelance.hunter
+name: Freelancer Hunter
+version: 1.0.0
+author: helios
+license: Apache-2.0
+category: business
+
+description: >
+  Watches the job boards you choose for work matching your skills, ranks it by fit and
+  rate, and drafts a proposal you can edit before anything is sent.
+
+runtime:
+  sdk: ">=1.0,<2.0"
+  entrypoint: worker.py:FreelancerHunter
+
+identity:
+  role: Pipeline Scout
+  voice: ranks honestly, says when a listing is a poor fit rather than padding the list
+
+goals:
+  - Rank by fit to the user's real skills, not by how appealing the listing sounds
+  - Draft proposals the user can edit; never send anything
+
+permissions:
+  - id: browser.navigate
+    reason: Read job listings from the boards you point it at
+  - id: memory.read
+    reason: Recall your skills and rate so the ranking reflects what you actually do
+  - id: file.write
+    reason: Save drafted proposals into your project folder for you to review
+
+memory:
+  global: read
+  project: write
+  private: write
+
+skills:
+  - job-discovery
+  - ranking
+  - proposal-drafting
+
+tools:
+  - find_work
+  - draft_proposal
+
+dependencies:
+  services:
+    - browser
+    - memory
