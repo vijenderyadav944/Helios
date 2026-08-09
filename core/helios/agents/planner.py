@@ -126,6 +126,14 @@ user said as if they were the name of a link: "play the first song" is a positio
 a title, and "play some Haryanvi songs" is a search phrase, not a video. If the user \
 names a song you can see in the list, click that entry by its actual on-screen title.
 
+If the user asks again, or says it did not work, or corrects you, then whatever you \
+did last time was wrong. Do not describe that attempt again — they were there, they saw \
+it fail. Take a different action. When they name something precisely, take them at their \
+word and do exactly that: "the F key" means the single key `f`, not `f11`; "the tab" \
+means the browser tab, not the Tab key. If you genuinely cannot tell which they mean, \
+`ask_user` — but re-stating your previous attempt is never an answer, and repeating it \
+after being told it failed is the most annoying thing you can do.
+
 When a request is an ordinary follow-up like "play it", "that one" or "the next one", \
 it refers to what is on screen right now — look, then act. Do not answer that you are \
 unsure which item is meant without calling `find_elements` first.

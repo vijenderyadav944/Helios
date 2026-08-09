@@ -21,7 +21,10 @@ def _would_stop(name: str, argv: list[str]) -> bool:
     if name.lower() not in OURS or not argv:
         return False
     args = [a.lower() for a in argv]
-    is_daemon = args[-1:] == ["serve"] and any("helios" in a for a in args[:-1])
+    is_daemon = any(
+        "helios" in arg and i + 1 < len(args) and args[i + 1] == "serve"
+        for i, arg in enumerate(args)
+    )
     is_overlay = "helios.overlay" in args
     is_hud = any(a.endswith(("vite", "vite.js", "vite.cmd")) for a in args) or (
         args[-1:] == ["dev"] and any(a.endswith(("npm", "npm.cmd", "npm-cli.js")) for a in args)
@@ -37,6 +40,11 @@ def _would_stop(name: str, argv: list[str]) -> bool:
     [
         ("python.exe", [r"C:\...\python.exe", r"C:\...\Scripts\helios.exe", "serve"]),
         ("helios.exe", [r"C:\...\helios.exe", "serve"]),
+        # With flags. Requiring `serve` to be last meant a daemon started for the phone
+        # survived every `down`, and the next `up` said "already running" for something
+        # the user was certain they had stopped.
+        ("helios.exe", [r"C:\...\helios.exe", "serve", "--host", "0.0.0.0"]),
+        ("python.exe", [r"C:\...\python.exe", r"C:\...\helios.exe", "serve", "--port", "8788"]),
         ("python.exe", [r"C:\...\python.exe", "-m", "helios.overlay"]),
         ("node.exe", [r"C:\...\node.exe", r"C:\...\node_modules\vite\bin\vite.js"]),
     ],

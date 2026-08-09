@@ -18,6 +18,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import Any
 from pathlib import Path
 
 import typer
@@ -30,6 +31,22 @@ STARTUP_BUDGET = 90.0
 def _repo_root() -> Path:
     # helios/launcher.py -> helios -> core -> repo
     return Path(__file__).resolve().parent.parent.parent
+
+
+def _lan_address() -> str:
+    """This machine's address on the local network, for pairing a phone."""
+    import socket
+
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # No packet is sent; this just asks the routing table which interface would be
+        # used, which is more reliable than picking the first address on the box.
+        probe.connect(("8.8.8.8", 80))
+        address = probe.getsockname()[0]
+        probe.close()
+        return address
+    except Exception:
+        return ""
 
 
 def _listening(url: str, timeout: float = 1.5) -> bool:
@@ -55,6 +72,10 @@ def _wait_for(url: str, label: str, budget: float) -> bool:
 def up(
     no_hud: bool = typer.Option(False, "--no-hud", help="Daemon only"),
     no_open: bool = typer.Option(False, "--no-open", help="Do not open the browser"),
+    lan: bool = typer.Option(
+        False, "--lan",
+        help="Bind to every interface so a paired phone can reach Helios",
+    ),
 ) -> None:
     """Start the daemon and the HUD, then open Helios."""
     root = _repo_root()
@@ -65,13 +86,28 @@ def up(
 
     # --- daemon ---------------------------------------------------------
     if _listening(DAEMON_URL):
-        typer.echo("  daemon      already running")
+        # Say *which* daemon. "Already running" on its own is maddening when you are
+        # certain you stopped it, and it hides the case that matters: one bound to
+        # loopback cannot be reached by a phone, however healthy it looks.
+        reachable = _listening(f"http://{_lan_address()}:8787/api/health") if _lan_address() else False
+        where = "on the network" if reachable else "on loopback only"
+        typer.echo(f"  daemon      already running, {where}")
+        if lan and not reachable:
+            typer.secho(
+                "  A daemon is already up but bound to loopback, so a phone cannot "
+                "reach it.\n  Stop it first:  helios down",
+                fg=typer.colors.YELLOW,
+            )
     else:
         typer.echo("  daemon      starting…")
         executable = shutil.which("helios") or str(Path(sys.executable).with_name("helios.exe"))
         creation = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        # Loopback unless asked. Binding to every interface exposes Helios to the
+        # network, and that is a decision the user should make deliberately rather than
+        # inherit from a double-click.
+        serve_args = [executable, "serve"] + (["--host", "0.0.0.0"] if lan else [])
         subprocess.Popen(
-            [executable, "serve"],
+            serve_args,
             cwd=str(core),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -122,6 +158,8 @@ def up(
     typer.echo("")
     typer.secho(f"  Open {HUD_URL}", bold=True)
     typer.echo(f"  Workers       {HUD_URL}/#workers")
+    if lan and _lan_address():
+        typer.echo(f"  Phone         http://{_lan_address()}:8787/companion.py")
     typer.echo("  Voice         hold ctrl+shift+space, or say the wake word")
     typer.echo("  Stop          helios down")
 
@@ -135,7 +173,8 @@ def down() -> None:
     """Stop the daemon, the HUD and the overlay."""
     import signal
 
-    stopped = []
+    stopped: list[str] = []
+    casualties: list[Any] = []
     try:
         import psutil
     except ImportError:
@@ -145,12 +184,16 @@ def down() -> None:
     # Never stop this process or anything it is running inside. An earlier version
     # matched loosely and killed the terminal it had been launched from — a stop
     # command that takes your shell with it is worse than one that misses something.
+    #
+    # Built without a try/except around the whole walk: swallowing a failure here
+    # silently empties the protection set, which is exactly when the shell dies.
+    # `helios down` itself runs as a chain on Windows — powershell → helios.exe →
+    # python → python — and every link matches the same patterns hunted for below.
+    # Deliberately not wrapped in a broad try/except: swallowing a failure here would
+    # leave the protection set empty, which is exactly the moment the shell dies.
     protected = {os.getpid()}
-    try:
-        for ancestor in psutil.Process(os.getpid()).parents():
-            protected.add(ancestor.pid)
-    except Exception:
-        pass
+    for ancestor in psutil.Process(os.getpid()).parents():
+        protected.add(ancestor.pid)
 
     # Only these can ever be Helios. A shell, an editor or an explorer window can sit
     # in the same folder and mention the same words, and none of them are ours to kill.
@@ -171,15 +214,52 @@ def down() -> None:
         # path contains "helios" and "desktop", so a bare `in` test matches almost
         # anything run from this folder — including the shell that ran `helios down`.
         args = [a.lower() for a in argv]
-        is_daemon = args[-1:] == ["serve"] and any("helios" in a for a in args[:-1])
+        # `serve` anywhere after a helios executable, not only as the last argument.
+        # Requiring it last meant `helios serve --host 0.0.0.0` was never matched, so
+        # that daemon survived every `down` — and the next `up` reported "already
+        # running" for a daemon the user was certain they had stopped.
+        is_daemon = any(
+            "helios" in arg and index + 1 < len(args) and args[index + 1] == "serve"
+            for index, arg in enumerate(args)
+        )
         is_overlay = "helios.overlay" in args
         is_hud = any(a.endswith(("vite", "vite.js", "vite.cmd")) for a in args) or (
             args[-1:] == ["dev"] and any(a.endswith(("npm", "npm.cmd", "npm-cli.js")) for a in args)
         )
-        if is_daemon or is_overlay or is_hud:
+        if not (is_daemon or is_overlay or is_hud):
+            continue
+
+        # The daemon is a chain of three processes — a shim, a venv launcher, and the
+        # one that actually holds the port. Terminating only the match left the server
+        # running, so `down` reported success and the next `up` said "already running".
+        family = [process]
+        try:
+            family.extend(
+                child for child in process.children(recursive=True)
+                if child.pid not in protected
+            )
+        except Exception:
+            pass
+
+        # Deepest first, so a parent cannot outlive and orphan what it spawned.
+        for member in reversed(family):
             try:
-                process.terminate()
-                stopped.append(f"{process.info['pid']} {line[:48]}")
+                member.terminate()
+            except psutil.NoSuchProcess:
+                continue        # already gone with its parent — normal
+            except Exception:
+                continue
+        stopped.append(f"{process.info['pid']} {line[:44]}")
+        casualties.extend(family)
+
+    # Terminate is a request. Anything still alive after a moment is killed, because a
+    # `down` that leaves the daemon holding the port is worse than useless — the next
+    # `up` reports success against a process the user believes they stopped.
+    if casualties:
+        _, alive = psutil.wait_procs(casualties, timeout=4)
+        for survivor in alive:
+            try:
+                survivor.kill()
             except Exception:
                 continue
 

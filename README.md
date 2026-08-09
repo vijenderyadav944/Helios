@@ -22,12 +22,51 @@ Double-click **`Helios.bat`**, or:
 
 ```bash
 cd core
-.venv\Scripts\helios up      # daemon + HUD + browser
-.venv\Scripts\helios down    # stop all three
+.venv\Scripts\helios up        # daemon + HUD + browser
+.venv\Scripts\helios up --lan  # …reachable by a paired phone
+.venv\Scripts\helios down      # stop all three
 ```
 
 `up` waits until each service genuinely answers before opening the browser, and is safe
-to run twice — it starts only what is not already running.
+to run twice — it starts only what is not already running, and tells you whether the
+daemon is on loopback or on the network.
+
+Loopback is the default. Binding to every interface exposes Helios to your network, and
+that should be a decision you make rather than one a double-click makes for you.
+
+---
+
+## Your phone
+
+Helios can act on a paired phone — notify, battery, speak, vibrate, clipboard, torch,
+volume, open a link — and the phone can ask Helios to act on the PC.
+
+**On the computer:**
+
+```bash
+.venv\Scripts\helios up --lan
+.venv\Scripts\helios devices pair      # prints a 6-digit code, valid 2 minutes
+```
+
+**On the phone** — install **Termux** *and* **Termux:API** from F-Droid (both; the
+second is easy to miss), then in Termux:
+
+```
+pkg install python termux-api
+curl -O http://<your-pc-ip>:8787/companion.py
+python companion.py pair <your-pc-ip> <code>
+python companion.py serve
+```
+
+`serve` holds the line: a phone has no reachable port, so it connects out and asks for
+work. That inverts who dials without inverting who decides.
+
+Manage it with `helios devices list` and `helios devices revoke`. Revoking rotates the
+token immediately and keeps the record, so the audit trail can still name the device.
+
+**Two limits, deliberately.** Nothing types a password, PIN or unlock — a credential
+Helios can replay is one anyone reaching Helios can replay. And the phone gets the last
+word: an action it does not offer is refused on the device in your hand, not on the PC.
 
 ---
 

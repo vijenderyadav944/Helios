@@ -10,6 +10,8 @@ from helios.skills import files as _files  # noqa: F401
 from helios.skills import input as _input  # noqa: F401
 from helios.skills import interaction as _interaction  # noqa: F401
 from helios.skills import memory as _memory  # noqa: F401
+from helios.skills import phone as _phone  # noqa: F401
+from helios.skills import recipes as _recipes  # noqa: F401
 from helios.skills import planning as _planning  # noqa: F401
 from helios.skills import screen as _screen  # noqa: F401
 from helios.skills import security as _security  # noqa: F401

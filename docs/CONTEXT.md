@@ -23,9 +23,10 @@ Owner: Vijender. Repo: `C:\Users\vijen\Desktop\Helios`. Licence Apache 2.0.
 | HUD | Vite + React + TypeScript + react-three-fiber (`localhost:5173`) |
 | Runtime data | `%LOCALAPPDATA%\Helios` — settings.json, token, audit.jsonl, memory.db |
 | Memory vault | `~\Documents\Helios Vault\Helios\` (markdown, Obsidian-compatible) |
-| Tests | 558 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
-| Start | `Helios.bat`, or `cd core && .venv\Scripts\helios up` / `helios down` |
+| Tests | 569 passing, `cd core && .venv\Scripts\python -m pytest tests -q` |
+| Start | `Helios.bat`, or `cd core && .venv\Scripts\helios up [--lan]` / `helios down` |
 | Workers | `workers/` (source), `helios worker new\|install\|list`, HUD `#workers` |
+| Phone | `helios up --lan`, `helios devices pair`, `agents-remote/phone.py` under Termux |
 
 Start it:
 
@@ -349,6 +350,44 @@ cannot rewrite another's behaviour.
 **Batch files need CRLF.** Written with LF, `Helios.bat` printed `'M' is not recognized`
 — cmd was misparsing `REM`. It worked anyway, which is worse than failing.
 
+**The same answer twice is proof the first one failed.** Asked to press the `f` key,
+Helios heard `f11`, and then replied "I already pressed `f11` to toggle full screen"
+**five times running** while the user corrected it four different ways and grew
+progressively angrier. Each repetition was the model reading its own earlier work out
+of `_recent_work()` and reporting it again instead of acting.
+
+`Orchestrator._not_again` compares each reply against the previous assistant turn on
+word overlap — bytes rarely repeat exactly when a model regenerates a thought — and
+replaces a repeat with an admission that it is looping. The user is asking again
+*because* the last answer failed, so repeating it cannot ever be right. Short
+confirmations ("Done.") are exempt; it is long non-answers that signal the loop.
+
+Worth noting what was *not* wrong: `press_keys` has had `f` (70) and `f11` (122) since
+it was written. The capability was there; the model never reached for it and then
+defended its mistake. Prompt now says a repeated or corrected request means the last
+action was wrong, take a different one, and take the user literally — "the F key" is
+`f`, not `f11`.
+
+**A phone has no reachable port, so it dials out.** `mesh/jobs.py` — the device
+long-polls `/api/device/next`, does the work, posts to `/api/device/result`. That
+inverts who dials without inverting who decides: Helios still says what happens. What a
+device can do is what it *advertised* at connect time, and the advertised list is built
+from the implemented actions in `agents-remote/phone.py`, so it cannot drift from what
+is real. An unoffered action is refused before it is queued — queueing work a device
+cannot do just leaves it pending until it times out. Empty offers means "paired but not
+currently connected", which is a different thing from "can do nothing".
+
+Two lines held here, both load-bearing: the companion never types a password, PIN or
+unlock, and an action it does not implement is refused **on the phone**, not on the PC.
+The device the user is holding gets the last word.
+
+**`helios down` could not stop a daemon started with flags.** The matcher required
+`serve` to be the last argument, so `helios serve --host 0.0.0.0` — the form needed for
+a phone — survived every `down`. The next `up` then correctly reported "already
+running" for a daemon the user was certain they had stopped. Matched on position now,
+and `up` says whether the daemon is on loopback or on the network, because that is the
+difference between a phone reaching it or not.
+
 **`helios down` once killed the terminal that ran it.** It matched substrings anywhere
 in a command line, and the repo path contains both "helios" and "desktop". It now
 matches on argument *shape*, only touches python/node/helios processes, and protects
@@ -424,7 +463,16 @@ default so another device cannot reach it until started with `--host 0.0.0.0`. T
 `/api/mesh` response reports `reachable: false` in that state rather than letting
 pairing mysteriously time out.
 
-**Not built:** a mobile companion app (the protocol is ready for one), the Tauri shell
+**Phone, both directions (2026-08-06).** Phone → PC was built with the mesh; PC → phone
+is `mesh/jobs.py` plus `skills/phone.py` (`phone_action`, `phone_capabilities`) and
+`agents-remote/phone.py`, a Termux companion that offers notify, battery, speak,
+vibrate, clipboard, torch, volume and open_url. `GET /companion.py` serves the script
+unauthenticated so a phone with no token yet can fetch it with one curl — it is our own
+open-source file with no secrets, and the pairing code is still what grants anything.
+
+**Not built:** a packaged Android app (Termux is the current answer), SMS and calls
+(possible, but sending on someone's behalf needs its own consent design, not a line in
+a dict), mTLS for the mesh, the Tauri shell
 (needs Rust; the HUD runs as a web app), plugin SDK (Phase 5), OCR, browser DOM control
 via CDP, email/chat in the Communication agent.
 

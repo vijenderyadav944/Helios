@@ -537,6 +537,63 @@ async def device_hello(request: Request, device=Depends(_device_from)) -> dict[s
     }
 
 
+@app.get("/companion.py")
+async def companion_script() -> Response:
+    """Serve the phone companion so it can be fetched with one curl.
+
+    Deliberately unauthenticated: a phone has no token until it pairs, so requiring one
+    here would be a chicken-and-egg problem solved by USB cables. What it serves is our
+    own open-source script — the same file that is in the repo, with no secrets in it —
+    and the pairing code is still what actually grants anything.
+    """
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent.parent.parent / "agents-remote" / "phone.py"
+    if not script.exists():
+        raise HTTPException(404, "the companion script is not in this checkout")
+    return Response(script.read_text(encoding="utf-8"), media_type="text/plain")
+
+
+# ---- the other direction: Helios asking the device --------------------------
+#
+# A phone has no reachable port, so it connects out and holds the line. That inverts
+# who dials without inverting who decides.
+
+
+class DeviceOffersBody(BaseModel):
+    offers: list[str] = Field(default_factory=list)
+
+
+@app.post("/api/device/offers")
+async def device_offers(body: DeviceOffersBody, device=Depends(_device_from)) -> dict[str, Any]:
+    """The device says what it can do. Advertised, never assumed."""
+    from helios.mesh.jobs import jobs
+
+    return {"device": device.name, "offers": jobs.declare(device.id, body.offers)}
+
+
+@app.get("/api/device/next")
+async def device_next(device=Depends(_device_from)) -> dict[str, Any]:
+    """Long-poll for work. Returns empty when there is none, and the device reconnects."""
+    from helios.mesh.jobs import jobs
+
+    job = await jobs.next_job(device.id)
+    return {"job": job.to_json() if job else None}
+
+
+class DeviceResultBody(BaseModel):
+    id: str
+    result: Any = None
+    error: str = ""
+
+
+@app.post("/api/device/result")
+async def device_result(body: DeviceResultBody, device=Depends(_device_from)) -> dict[str, Any]:
+    from helios.mesh.jobs import jobs
+
+    return {"accepted": jobs.complete(body.id, body.result, body.error)}
+
+
 class DeviceSkillBody(BaseModel):
     skill: str
     args: dict[str, Any] = Field(default_factory=dict)

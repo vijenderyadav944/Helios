@@ -270,6 +270,9 @@ class Orchestrator:
         # recorded here: the planner path returns early, so anything written further
         # up was silently skipped for exactly the turns that mattered most.
         reply = _presentable(reply)
+        # If this is the same answer as last time, the user is asking again *because*
+        # that answer did not work. Repeating it is the worst available response.
+        reply = self._not_again(reply)
 
         memory = self.agents.get("memory")
         if isinstance(memory, MemoryAgent) and reply.strip():
@@ -292,6 +295,34 @@ class Orchestrator:
             except Exception as exc:
                 log.warning("could not speak reply: %s", exc)
 
+        return reply
+
+    def _not_again(self, reply: str) -> str:
+        """Never give the same answer twice in a row.
+
+        Observed, and it is as bad as it sounds: asked to press the `f` key, Helios
+        replied "I already pressed f11 to toggle full screen" five times running while
+        the user grew increasingly angry and told it, four separate ways, that it had
+        misheard. Each repetition was the model reading its own earlier work out of
+        context and reporting it again instead of acting.
+
+        A repeat is not a harmless duplicate — it is proof the previous answer failed,
+        because the user would not be asking again otherwise. So it is replaced with
+        something that admits the loop and hands control back.
+        """
+        previous = next(
+            (m.content for m in reversed(self.history) if m.role == "assistant"), ""
+        )
+        if not previous or not reply.strip():
+            return reply
+        if _same_answer(reply, previous):
+            log.info("suppressing a repeated reply; answering honestly instead")
+            return (
+                "I gave you that same answer a moment ago, so it clearly did not work "
+                "and repeating it is no use. Tell me what you saw happen and I will try "
+                "something different — or name the exact key or button you want pressed "
+                "and I will do just that."
+            )
         return reply
 
     # ---- state for the HUD ------------------------------------------------
@@ -356,6 +387,27 @@ NOTHING_TO_SAY = (
     "Sorry — I did not manage to work that one out. Could you say it again, "
     "or tell me which part to start with?"
 )
+
+
+def _same_answer(a: str, b: str) -> str | bool:
+    """Are these the same reply in substance?
+
+    Compared on words rather than characters, because a model that regenerates the same
+    thought rarely produces identical bytes — "I pressed f11 to toggle full screen" and
+    "I already pressed `f11` to toggle full screen mode" are the same non-answer to
+    someone who has now asked three times.
+    """
+    words_a = re.findall(r"[a-z0-9]+", a.lower())
+    words_b = re.findall(r"[a-z0-9]+", b.lower())
+    if not words_a or not words_b:
+        return False
+    # Short replies are often legitimately similar ("Done.", "Opened."), so only
+    # substantial answers are treated as repeats.
+    if len(words_a) < 6 or len(words_b) < 6:
+        return words_a == words_b
+
+    overlap = len(set(words_a) & set(words_b))
+    return overlap / max(len(set(words_a)), len(set(words_b))) >= 0.85
 
 
 def _presentable(reply: str) -> str:

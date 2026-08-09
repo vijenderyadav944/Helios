@@ -169,6 +169,11 @@ def _window_titles(processes: set[str], *, skip_idle: bool = False) -> list[str]
 KEYS: dict[str, int] = {
     "enter": 0x0D, "return": 0x0D, "tab": 0x09, "escape": 0x1B, "esc": 0x1B,
     "space": 0x20, "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "insert": 0x2D,
+    # Punctuation keys, needed by the everyday shortcuts: ctrl+plus / ctrl+minus zoom,
+    # win+period opens the emoji picker. Missing, a recipe using them fails at the
+    # moment of use rather than when it was written.
+    "plus": 0xBB, "equals": 0xBB, "minus": 0xBD, "hyphen": 0xBD,
+    "period": 0xBE, "dot": 0xBE, "comma": 0xBC,
     "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
     "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
     "ctrl": 0x11, "control": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
